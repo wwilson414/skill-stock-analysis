@@ -149,6 +149,16 @@ For each stock, output one card separated by `---`:
 
 > Target/Stop-Loss prices default to script `indicators.risk` (target_suggested / stop_suggested, ATR volatility-adaptive), AI must not fabricate prices.
 
+**Portfolio Fit (N-07, only when `portfolio_fit` is non-null)**
+- Action: {portfolio_action} | Current Weight: {portfolio_current_weight} | Suggested Max Position: {portfolio_suggested_max_weight}
+- Concentration Risk: {portfolio_concentration_risk} | Marginal Risk: {portfolio_marginal_risk}
+- Exposures: Industry {portfolio_industry_exposure} | Market {portfolio_market_exposure} | Currency {portfolio_currency_exposure} | High-Risk {portfolio_high_risk_exposure}
+
+> Render from `portfolio_fit` (`schema_type="user_portfolio_fit"`). `portfolio_action` must be
+> one of `ADD`, `HOLD`, `REDUCE`, `DO_NOT_ADD`. Keep user holdings separate from paper-trading
+> snapshots (`store.py` `portfolio` table). Surface any `missing_warnings` (missing industry,
+> FX rate, or cost price) verbatim.
+
 **News Summary**
 Sentiment: {sentiment_label_en} (score {sentiment_score}, time-decay weighted) | Major Risk: {has_major_risk_en} | Event Types: {event_types_en}
 

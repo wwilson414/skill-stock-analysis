@@ -945,69 +945,118 @@ def _assess_portfolio_concentration(code, market, portfolio=None) -> dict:
             "single-stock weight, industry weight and high-risk exposure",
         )
 
-    max_stock = _norm_weight(portfolio.get("max_single_stock_weight")) or 0.15
-    max_ind = _norm_weight(portfolio.get("max_industry_weight")) or 0.30
-    max_hr = _norm_weight(portfolio.get("max_high_risk_weight")) or 0.20
+    # N-07 integration: accept pre-computed user_portfolio_analysis / user_portfolio_fit
+    # payloads or raw holdings with shares/price.
+    schema_type = portfolio.get("schema_type")
+    if schema_type == "user_portfolio_analysis":
+        lims = portfolio.get("limits") or {}
+        norm_tkr = str(code or "").strip().upper()
+        if norm_tkr.endswith(".HK") and norm_tkr[:-3].isdigit():
+            norm_tkr = norm_tkr[:-3].zfill(5)
+        elif norm_tkr.startswith("HK") and norm_tkr[2:].isdigit():
+            norm_tkr = norm_tkr[2:].zfill(5)
+        sse = portfolio.get("single_stock_exposure") or {}
+        stock_w = _norm_weight(sse.get(norm_tkr, sse.get(str(code or "").strip().upper(), 0.0)))
+        matched = next((p for p in (portfolio.get("positions") or []) if p.get("ticker") == norm_tkr), None)
+        ind_name = (matched or {}).get("industry")
+        ind_w = _norm_weight((portfolio.get("industry_exposure") or {}).get(ind_name)) if ind_name else None
+        hr_w = _norm_weight((portfolio.get("high_risk_exposure") or {}).get("total_weight"))
+        max_stock = _norm_weight(lims.get("max_single_stock_weight")) or 0.15
+        max_ind = _norm_weight(lims.get("max_industry_weight")) or 0.30
+        max_hr = _norm_weight(lims.get("max_high_risk_weight")) or 0.20
+    elif schema_type == "user_portfolio_fit":
+        eb = portfolio.get("exposures_before") or {}
+        stock_w = _norm_weight(eb.get("single_stock_weight"))
+        ind_w = _norm_weight(eb.get("industry_weight"))
+        hr_w = _norm_weight(eb.get("high_risk_weight"))
+        max_stock = _norm_weight(portfolio.get("max_single_stock_weight")) or 0.15
+        max_ind = _norm_weight(portfolio.get("max_industry_weight")) or 0.30
+        max_hr = _norm_weight(portfolio.get("max_high_risk_weight")) or 0.20
+    else:
+        max_stock = _norm_weight(portfolio.get("max_single_stock_weight")) or 0.15
+        max_ind = _norm_weight(portfolio.get("max_industry_weight")) or 0.30
+        max_hr = _norm_weight(portfolio.get("max_high_risk_weight")) or 0.20
 
-    stock_w = _norm_weight(
-        portfolio.get("single_stock_weight")
-        if portfolio.get("single_stock_weight") is not None
-        else portfolio.get("current_weight")
-    )
-    proposed_w = _norm_weight(portfolio.get("proposed_weight"))
-    if proposed_w is not None:
-        stock_w = (stock_w or 0.0) + proposed_w
+        stock_w = _norm_weight(
+            portfolio.get("single_stock_weight")
+            if portfolio.get("single_stock_weight") is not None
+            else portfolio.get("current_weight")
+        )
+        proposed_w = _norm_weight(portfolio.get("proposed_weight"))
+        if proposed_w is not None:
+            stock_w = (stock_w or 0.0) + proposed_w
 
-    ind_w = _norm_weight(portfolio.get("industry_weight"))
-    hr_w = _norm_weight(portfolio.get("high_risk_weight"))
+        ind_w = _norm_weight(portfolio.get("industry_weight"))
+        hr_w = _norm_weight(portfolio.get("high_risk_weight"))
 
-    holdings = portfolio.get("holdings")
-    target_code = str(code or "").strip().upper()
-    target_industry = portfolio.get("target_industry") or portfolio.get("industry")
+        holdings = portfolio.get("holdings")
+        target_code = str(code or "").strip().upper()
+        if target_code.endswith(".HK") and target_code[:-3].isdigit():
+            target_code = target_code[:-3].zfill(5)
+        elif target_code.startswith("HK") and target_code[2:].isdigit():
+            target_code = target_code[2:].zfill(5)
+        target_industry = portfolio.get("target_industry") or portfolio.get("industry")
 
-    if isinstance(holdings, list) and holdings:
-        total_val = sum((_safe_num(h.get("value")) or 0.0) for h in holdings if isinstance(h, dict))
-        calc_stock = 0.0
-        calc_ind = 0.0
-        calc_hr = 0.0
-        for h in holdings:
-            if not isinstance(h, dict):
-                continue
-            w = _norm_weight(h.get("weight"))
-            if w is None and total_val > 0:
-                v = _safe_num(h.get("value"))
-                w = (v / total_val) if v is not None else 0.0
-            w = w or 0.0
-            tkr = str(h.get("ticker") or h.get("code") or "").strip().upper()
-            if target_code and tkr == target_code:
-                calc_stock += w
-                if not target_industry:
-                    target_industry = h.get("industry") or h.get("sector")
-            h_ind = h.get("industry") or h.get("sector")
-            if target_industry and h_ind and str(h_ind).lower() == str(target_industry).lower():
-                calc_ind += w
-            if h.get("high_risk") or str(h.get("risk_level") or "").upper() in ("HIGH", "CRITICAL"):
-                calc_hr += w
-        if stock_w is None:
-            stock_w = calc_stock + (proposed_w or 0.0)
-        if ind_w is None and target_industry:
-            ind_w = calc_ind
-        if hr_w is None:
-            hr_w = calc_hr
-    elif isinstance(holdings, dict) and holdings:
-        total_val = sum((_safe_num(h.get("value")) or 0.0) for h in holdings.values() if isinstance(h, dict))
-        calc_stock = 0.0
-        for tkr, h in holdings.items():
-            if not isinstance(h, dict):
-                continue
-            w = _norm_weight(h.get("weight"))
-            if w is None and total_val > 0:
-                v = _safe_num(h.get("value"))
-                w = (v / total_val) if v is not None else 0.0
-            if target_code and str(tkr).strip().upper() == target_code:
-                calc_stock += (w or 0.0)
-        if stock_w is None:
-            stock_w = calc_stock + (proposed_w or 0.0)
+        if isinstance(holdings, list) and holdings:
+            has_shares_pricing = any(
+                isinstance(h, dict) and (h.get("shares") is not None or h.get("quantity") is not None)
+                and h.get("weight") is None and h.get("value") is None
+                for h in holdings
+            )
+            if has_shares_pricing:
+                try:
+                    from portfolio_analysis import analyze_user_portfolio
+                    pa = analyze_user_portfolio(portfolio)
+                    return _assess_portfolio_concentration(code, market, pa)
+                except Exception:
+                    pass
+
+            total_val = sum((_safe_num(h.get("value")) or 0.0) for h in holdings if isinstance(h, dict))
+            calc_stock = 0.0
+            calc_ind = 0.0
+            calc_hr = 0.0
+            for h in holdings:
+                if not isinstance(h, dict):
+                    continue
+                w = _norm_weight(h.get("weight"))
+                if w is None and total_val > 0:
+                    v = _safe_num(h.get("value"))
+                    w = (v / total_val) if v is not None else 0.0
+                w = w or 0.0
+                tkr = str(h.get("ticker") or h.get("code") or "").strip().upper()
+                if tkr.endswith(".HK") and tkr[:-3].isdigit():
+                    tkr = tkr[:-3].zfill(5)
+                elif tkr.startswith("HK") and tkr[2:].isdigit():
+                    tkr = tkr[2:].zfill(5)
+                if target_code and tkr == target_code:
+                    calc_stock += w
+                    if not target_industry:
+                        target_industry = h.get("industry") or h.get("sector")
+                h_ind = h.get("industry") or h.get("sector")
+                if target_industry and h_ind and str(h_ind).lower() == str(target_industry).lower():
+                    calc_ind += w
+                if h.get("high_risk") or str(h.get("risk_level") or "").upper() in ("HIGH", "CRITICAL"):
+                    calc_hr += w
+            if stock_w is None:
+                stock_w = calc_stock + (proposed_w or 0.0)
+            if ind_w is None and target_industry:
+                ind_w = calc_ind
+            if hr_w is None:
+                hr_w = calc_hr
+        elif isinstance(holdings, dict) and holdings:
+            total_val = sum((_safe_num(h.get("value")) or 0.0) for h in holdings.values() if isinstance(h, dict))
+            calc_stock = 0.0
+            for tkr, h in holdings.items():
+                if not isinstance(h, dict):
+                    continue
+                w = _norm_weight(h.get("weight"))
+                if w is None and total_val > 0:
+                    v = _safe_num(h.get("value"))
+                    w = (v / total_val) if v is not None else 0.0
+                if target_code and str(tkr).strip().upper() == target_code:
+                    calc_stock += (w or 0.0)
+            if stock_w is None:
+                stock_w = calc_stock + (proposed_w or 0.0)
 
     if stock_w is None and ind_w is None and hr_w is None:
         return _make_flag(

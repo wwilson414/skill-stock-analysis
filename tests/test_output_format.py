@@ -76,3 +76,18 @@ def test_template_exposes_risk_analysis_contract():
         assert cat in TEMPLATE, f"risk category {cat} missing from template"
     for sev in ra.RISK_SEVERITIES:
         assert sev in TEMPLATE, f"risk severity {sev} missing from template"
+
+
+def test_template_exposes_portfolio_fit_contract():
+    import portfolio_analysis as pa
+    for placeholder in ("{portfolio_action}",
+                        "{portfolio_current_weight}",
+                        "{portfolio_suggested_max_weight}",
+                        "{portfolio_concentration_risk}",
+                        "{portfolio_marginal_risk}",
+                        "{portfolio_industry_exposure}",
+                        "{portfolio_currency_exposure}"):
+        assert placeholder in TEMPLATE, f"{placeholder} missing from template"
+    for act in pa.PORTFOLIO_ACTIONS:
+        assert act in TEMPLATE, f"portfolio action {act} missing from template"
+

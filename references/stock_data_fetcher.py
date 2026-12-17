@@ -3425,13 +3425,13 @@ def build_decision(market: str, score: dict, combo, indicators: dict,
 
     return _decision_payload(market, state, horizon, score, combo, indicators,
                              data_quality, market_rules_obj, gates,
-                             fundamentals, valuation, risk_analysis)
+                             fundamentals, valuation, risk_analysis, portfolio)
 
 
 def _decision_payload(market, state, horizon, score, combo, indicators,
                       data_quality, market_rules_obj, gates,
                       fundamentals=None, valuation=None,
-                      risk_analysis=None) -> dict:
+                      risk_analysis=None, portfolio=None) -> dict:
     """Assemble the decision object (kept separate for readability)."""
     risk = indicators.get("risk") or {}
     confidence = _decision_confidence(state, data_quality, score, combo,
@@ -3495,6 +3495,26 @@ def _decision_payload(market, state, horizon, score, combo, indicators,
                      "concentration limits"),
         }
 
+    if isinstance(portfolio, dict):
+        assumptions = [
+            f"Horizon assumed to be {horizon} (technical mode).",
+            "Portfolio context supplied: concentration and exposure limits are "
+            "evaluated alongside technical setup; position cap reflects portfolio ceilings.",
+            "Fundamentals and full valuation are not part of this decision; a "
+            "long-term investment conclusion requires them and may not be "
+            "derived from this technical state alone.",
+        ]
+    else:
+        assumptions = [
+            f"Horizon assumed to be {horizon} (technical mode).",
+            "No portfolio supplied: the state is expressed from a fresh-entry "
+            "perspective; holders should map AVOID/HOLD/REDUCE/SELL_OR_EXIT "
+            "through the portfolio workflow.",
+            "Fundamentals and full valuation are not part of this decision; a "
+            "long-term investment conclusion requires them and may not be "
+            "derived from this technical state alone.",
+        ]
+
     return {
         "state": state,
         "horizon": horizon,
@@ -3509,15 +3529,7 @@ def _decision_payload(market, state, horizon, score, combo, indicators,
         "position_size_suggestion": position_size,
         "re_evaluation_triggers": _re_evaluation_triggers(state, indicators),
         "data_quality_warning": warning,
-        "assumptions": [
-            f"Horizon assumed to be {horizon} (technical mode).",
-            "No portfolio supplied: the state is expressed from a fresh-entry "
-            "perspective; holders should map AVOID/HOLD/REDUCE/SELL_OR_EXIT "
-            "through the portfolio workflow.",
-            "Fundamentals and full valuation are not part of this decision; a "
-            "long-term investment conclusion requires them and may not be "
-            "derived from this technical state alone.",
-        ],
+        "assumptions": assumptions,
         "market_rules": market_rules_obj,
         "disclaimer": DECISION_DISCLAIMER,
     }
@@ -3773,10 +3785,62 @@ def _unified_realtime_name(name, code, display, market):
     return n or disp_s or code_s
 
 
+def _compute_portfolio_context(portfolio: dict, results_or_result, fx_rates: dict = None):
+    """N-07: compute user_portfolio analysis (non-fatal)."""
+    if not isinstance(portfolio, dict) or not portfolio:
+        return None
+    try:
+        try:
+            from portfolio_analysis import analyze_user_portfolio as _aup
+        except ImportError:
+            if not _ensure_reference_modules():
+                return None
+            from portfolio_analysis import analyze_user_portfolio as _aup
+        items = results_or_result if isinstance(results_or_result, list) else [results_or_result]
+        quotes = {}
+        for r in items:
+            if not isinstance(r, dict) or not r.get("code"):
+                continue
+            rt = r.get("realtime") or {}
+            ind = r.get("indicators") or {}
+            vm = (((r.get("valuation") or {}).get("data") or {}).get("metrics") or {})
+            ra = r.get("risk_analysis") or {}
+            quotes[r["code"]] = {
+                "price": rt.get("price"),
+                "currency": r.get("currency"),
+                "dividend_yield_pct": vm.get("dividend_yield_pct"),
+                "ann_vol_pct": (ind.get("risk") or {}).get("ann_vol_pct"),
+                "risk_level": ra.get("overall_risk_level"),
+            }
+        return _aup(portfolio, quotes=quotes, fx_rates=fx_rates)
+    except Exception as e:
+        _log(f"portfolio_analysis skipped: {e}")
+        return None
+
+
+def _compute_portfolio_fit(stock_result: dict, user_portfolio_or_raw: dict,
+                           fx_rates: dict = None):
+    """N-07: assess single-stock fit within user portfolio (non-fatal)."""
+    if not isinstance(user_portfolio_or_raw, dict) or not user_portfolio_or_raw:
+        return None
+    try:
+        try:
+            from portfolio_analysis import assess_portfolio_fit as _apf
+        except ImportError:
+            if not _ensure_reference_modules():
+                return None
+            from portfolio_analysis import assess_portfolio_fit as _apf
+        return _apf(stock_result, user_portfolio_or_raw, fx_rates=fx_rates)
+    except Exception as e:
+        _log(f"[{stock_result.get('code', '?')}] portfolio_fit skipped: {e}")
+        return None
+
+
 def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
                   fetch_fundamentals: bool = False,
                   fetch_valuation: bool = False,
-                  portfolio: dict = None) -> dict:
+                  portfolio: dict = None,
+                  fx_rates: dict = None) -> dict:
     """Full analysis pipeline for a single stock."""
     market, normalized, display = classify_stock(code)
 
@@ -3996,6 +4060,11 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
     decision_view = dict(result["indicators"])
     decision_view["events"] = result["events"]
     decision_view["risk"] = risk
+
+    # N-07: if user holdings are supplied, resolve weights/FX before risk & decision.
+    user_pf_report = _compute_portfolio_context(portfolio, result, fx_rates=fx_rates)
+    risk_portfolio_input = user_pf_report if user_pf_report is not None else portfolio
+
     risk_report = _compute_risk_analysis(
         market=market,
         code=display,
@@ -4008,7 +4077,7 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
         valuation=valuation,
         realtime=result["realtime"],
         news_summary=news_summary,
-        portfolio=portfolio,
+        portfolio=risk_portfolio_input,
         currency=result["currency"],
     )
     result["risk_analysis"] = risk_report
@@ -4017,11 +4086,27 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
         market_rules_obj=result["market_rules"],
         fundamentals=fundamentals,
         valuation=valuation,
-        portfolio=portfolio,
+        portfolio=risk_portfolio_input,
         risk_analysis=risk_report,
         news_summary=news_summary,
         code=display,
         realtime=result["realtime"])
+
+    if user_pf_report is not None:
+        result["user_portfolio"] = user_pf_report
+        fit = _compute_portfolio_fit(result, user_pf_report, fx_rates=fx_rates)
+        if fit is not None:
+            result["portfolio_fit"] = fit
+            pos_sug = result["decision"].get("position_size_suggestion")
+            if isinstance(pos_sug, dict) and fit.get("suggested_max_position") is not None:
+                fit_cap = float(fit["suggested_max_position"])
+                if fit_cap < float(pos_sug.get("suggested_max_weight", fit_cap)):
+                    pos_sug["suggested_max_weight"] = fit_cap
+                    pos_sug["basis"] += f"; capped to {fit_cap:.1%} by portfolio headroom"
+    else:
+        result["user_portfolio"] = None
+        result["portfolio_fit"] = None
+
     if news:
         result["news"] = news
     if news_summary is not None:
@@ -4679,6 +4764,18 @@ def _generate_calibration_suggestions(calib: dict) -> list:
     return suggestions
 
 
+def _load_json_arg(raw_arg: str, label: str) -> dict:
+    """Parse inline JSON or read JSON from a file path."""
+    if os.path.isfile(raw_arg):
+        with open(raw_arg, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    else:
+        data = json.loads(raw_arg)
+    if not isinstance(data, dict):
+        raise ValueError(f"--{label} must decode to a JSON object")
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description="Stock Data Fetcher")
     parser.add_argument("--stocks", required=True, help="Comma-separated stock codes")
@@ -4686,6 +4783,8 @@ def main():
     parser.add_argument("--news", action="store_true", help="Also search news (A-share via akshare/East Money free; HK/US needs TAVILY_API_KEY or SERPAPI_KEY)")
     parser.add_argument("--fundamentals", action="store_true", help="Also fetch fundamentals (annual report metrics + 5-dimension quality grades; adds network calls)")
     parser.add_argument("--valuation", action="store_true", help="Enrich valuation metrics remotely (EV/EBITDA, PS, PCF, dividend yield, historical series; adds network calls)")
+    parser.add_argument("--portfolio", type=str, default=None, help="User portfolio holdings JSON string or path to JSON file (N-07)")
+    parser.add_argument("--fx-rates", type=str, default=None, help="Explicit FX rates JSON string or file path for cross-currency portfolio conversion (e.g. '{\"USD->CNY\":7.2}')")
     parser.add_argument("--backtest", action="store_true", help="Run backtest calibration (walks through historical data, generates signals, tracks forward returns)")
     parser.add_argument("--backtest-days", type=int, default=252, help="Backtest lookback window in trading days (default 252)")
     parser.add_argument("--forward-days", type=str, default="5,10,20", help="Forward return horizons in trading days (comma-separated)")
@@ -4775,11 +4874,16 @@ def main():
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return
 
+    portfolio_obj = _load_json_arg(args.portfolio, "portfolio") if args.portfolio else None
+    fx_rates_obj = _load_json_arg(args.fx_rates, "fx-rates") if args.fx_rates else None
+
     for code in codes:
         try:
             result = analyze_stock(code, args.days, fetch_news=args.news,
                                    fetch_fundamentals=args.fundamentals,
-                                   fetch_valuation=args.valuation)
+                                   fetch_valuation=args.valuation,
+                                   portfolio=portfolio_obj,
+                                   fx_rates=fx_rates_obj)
             results.append(result)
         except Exception as e:
             errors.append(error_payload(code, e))
@@ -4793,6 +4897,14 @@ def main():
         "total_requested": len(codes),
         "total_success": len(results),
     }
+    if portfolio_obj is not None:
+        up_report = _compute_portfolio_context(portfolio_obj, results, fx_rates=fx_rates_obj)
+        output["user_portfolio"] = up_report
+        if up_report is not None:
+            for r in results:
+                fit = _compute_portfolio_fit(r, up_report, fx_rates=fx_rates_obj)
+                if fit is not None:
+                    r["portfolio_fit"] = fit
     output["success"], output["status"] = envelope_status(len(codes), len(results))
 
     print(json.dumps(output, ensure_ascii=False, indent=2))

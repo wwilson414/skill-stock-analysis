@@ -26,13 +26,13 @@ decision_log: .github/ai/decisions.md
 
 - P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环；§15 P1（O-1~O-6）全部完成。
 - 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `decisions.md` D5。
-- §17 中 **N-01 ~ N-06 已落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、市场规则归一化、基本面数据层与五维分析、完整估值工作流、九类四级分析风险分类模型）；用户组合（N-07）、投资 thesis（N-08）和结构化报告（N-09）仍属于 §17 待办。
-- 测试基线：`pytest tests/ -q` → **331 passed**（Python 3.15.3 `.venv` 实跑全绿）。
+- §17 中 **N-01 ~ N-07 已落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、市场规则归一化、基本面数据层与五维分析、完整估值工作流、九类四级分析风险分类模型、用户持仓组合与适配分析）；投资 thesis（N-08）和结构化报告（N-09）仍属于 §17 待办。
+- 测试基线：`pytest tests/ -q` → **342 passed**（Python 3.15.3 `.venv` 实跑全绿）。
 
 ### 下一步
 
-1. 按 §17 的 N-07 实现用户组合分析（独立于 `store.py` 模拟盘账户快照）。
-2. 按 N-08 → N-10 完成 investment thesis 记录与复核、结构化报告生成和全量契约测试。
+1. 按 §17 的 N-08 实现 investment thesis 记录与复核（`THESIS_VALID` / `THESIS_WEAKENED` / `THESIS_BROKEN` / `INSUFFICIENT_DATA`）。
+2. 按 N-09 → N-10 完成结构化报告生成与全量契约测试。
 3. 按 N-11 → N-12 完成文档、模板与 skill 路由收口。
 
 ### 记录约定
@@ -149,6 +149,7 @@ references/
 ├── fundamentals.py         # N-04: 基本面抓取（akshare→yfinance）与五维度分析
 ├── valuation.py            # N-05: 完整估值信封、可比性/异常校验、分位/PEG/估值区间与 6 档分类
 ├── risk_analysis.py        # N-06: 股票分析风险分类模型（9 类 × 4 级 + INSUFFICIENT_DATA，与执行风控分离）
+├── portfolio_analysis.py   # N-07: 用户持仓组合分析与单股适配/边际风险（user_portfolio_analysis / user_portfolio_fit）
 ├── mr_signal.py            # P1-5: 均值回归 + 候选组件（compute_components）
 ├── signal_combo.py         # P4-1: 分 phase 组合信号（compute_combo_signal / combo_signal_series）
 ├── p0_backtest.py          # P0: 证据扩展 harness
@@ -193,14 +194,15 @@ tests/
 ├── test_bar_partial.py     # O-2 盘中 bar 标记 + vol_ratio 折算 22 项
 ├── test_name_unify.py      # O-3 realtime.name 统一中文名（CJK 清洗 + 回填链）16 项
 ├── test_unlock_fallback.py # O-4 解禁多源回退 + 闸门状态 3 项
-├── test_output_format.py   # O-5/N-02/N-05/N-06 决策卡片 Hard Gates / 决策 / 估值 / 风险展示契约 8 项
+├── test_output_format.py   # O-5/N-02/N-05/N-06/N-07 决策卡片 Hard Gates / 决策 / 估值 / 风险 / 组合展示契约 9 项
 ├── test_daily_update.py    # O-6 日常编排参数与阶段选择 3 项
 ├── test_component_calibration.py # O-8 组件概率校准 3 项
 ├── test_decision_contract.py # N-01/N-02/N-03 输出/错误/质量/决策/市场规则契约 55 项
 ├── test_fundamentals.py    # N-04 基本面抓取、五维分析与决策集成 25 项
 ├── test_valuation.py       # N-05 估值信封、异常/跨币种/口径校验、区间与决策集成 30 项
-└── test_risk_analysis.py   # N-06 九类四级风险分类、缺失保护、职责分离与决策联动 44 项
-（合计 331 项：`pytest tests/ -q` 全绿）
+├── test_risk_analysis.py   # N-06 九类四级风险分类、缺失保护、职责分离与决策联动 44 项
+└── test_portfolio_analysis.py # N-07 用户组合暴露、FX/权重口径、集中度、再平衡与单股适配 10 项
+（合计 342 项：`pytest tests/ -q` 全绿）
 ```
 
 ---
@@ -463,7 +465,7 @@ cd /home/wwei/workspace/skill-stock-analysis
 cat .github/ai/handoff.md .github/ai/decisions.md
 
 # 3. 验证环境
-python3 -m pytest tests/ -q          # 331 passed
+python3 -m pytest tests/ -q          # 342 passed
 python3 references/p0_backtest.py    # P0 全量（缓存 <2 min）
 
 # 4. P4 已收官（4/4 指标达成）；新版需求差异与后续任务见 §17：
@@ -763,7 +765,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 ## 17. 新版需求差异与后续任务（当前 backlog，2026-09-17）
 
 > 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准。
-> **当前进度**：`N-01` ~ `N-06` 已实现并验证；当前测试基线 `pytest tests/ -q` → **331 passed**。下一步推进 `N-07`。
+> **当前进度**：`N-01` ~ `N-07` 已实现并验证；当前测试基线 `pytest tests/ -q` → **342 passed**。下一步推进 `N-08`。
 
 ### 17.1 已确认落地的能力边界
 
@@ -772,9 +774,10 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 - 基本面数据层与五维度分析（`references/fundamentals.py`，CLI `--fundamentals`）及长期视角无基本面证据时的决策降级已落地（N-04；`competitive_position` 同业入口待 N-07）。
 - 完整估值工作流（`references/valuation.py`，默认本地分析 + CLI `--valuation` 远端扩展）已落地（N-05）：覆盖 PE/PB/PS/PCF/EV-EBITDA/股息率、6 档严格枚举、异常负 PE/PB 护栏、跨币种与 TTM/年度可比性校验、历史分位、同业/市场对比、PEG、估值区间与安全边际，并接入 `build_decision()` 影响置信度、风险与闸门。
 - 股票分析风险分类模型（`references/risk_analysis.py`，N-06）已落地：覆盖 9 类风险（`financial`/`business`/`valuation`/`technical`/`market`/`liquidity`/`policy`/`currency`/`portfolio_concentration`）× 4 级严重度（`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`）+ 无证据 `INSUFFICIENT_DATA` 护栏，接入 `analyze_stock()` 与 `build_decision()`，并与执行层 `risk_monitor.py` 严格分离。
+- 用户持仓组合分析（`references/portfolio_analysis.py`，N-07）已落地：提供 `analyze_user_portfolio()` 与 `assess_portfolio_fit()`，支持 `--portfolio` / `--fx-rates`，输出显式 `weight_basis` / `fx_basis`、多维暴露、浮盈亏、股息贡献、加权波动率/回撤、集中度分级、再平衡建议与 `ADD`/`HOLD`/`REDUCE`/`DO_NOT_ADD` 适配建议，并与 `store.py` 模拟盘 `portfolio` 快照表严格分名隔离。
 - 新闻搜索/情绪摘要、T+1/涨跌停/费用执行模拟、模拟盘回放、RiskMonitor、SQLite signals/trades/portfolio 持久化、回测/校准/A-B 工具已实现。
 - `risk_monitor.py` 的仓位/止损/熔断是执行风控，与 `risk_analysis.py` 分析风险分类职责已严格分离。
-- `store.py` 的 portfolio 是模拟盘日快照；这不等同于用户持仓组合分析（N-07 待做）。
+- `store.py` 的 portfolio 是模拟盘日快照，与 `portfolio_analysis.py`（`user_portfolio_analysis` / `user_portfolio_fit`）严格隔离。
 
 ### 17.2 P0：先完成统一契约与核心分析能力
 
@@ -877,7 +880,19 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 
 ### 17.3 P1：补齐投资者工作流
 
-#### N-07 实现用户组合分析
+#### N-07 ✅ 实现用户组合分析
+
+> **状态（已实现并验证）：** `references/portfolio_analysis.py` 提供
+> `analyze_user_portfolio()`（`schema_type="user_portfolio_analysis"`）与
+> `assess_portfolio_fit()`（`schema_type="user_portfolio_fit"`），与 `store.py`
+> 模拟盘 `portfolio` 快照严格分名隔离；支持 `base_currency`、显式 `fx_rates`、
+> `weight_basis`（市值加权/声明权重）、`risk_tolerance`（`low`/`medium`/`high`
+> 及可配置上限）、单股/行业/市场/币种/高风险暴露、现金比例、浮盈亏、股息贡献、
+> 波动率/回撤、集中度分级、再平衡建议、新增持仓边际风险及可解释 `ADD`/`HOLD`/
+> `REDUCE`/`DO_NOT_ADD` 建议，缺行业/汇率/成本/现价时逐项输出 `missing_warnings`
+> 而不猜测值；已挂接 `risk_analysis.py`、`stock_data_fetcher.py`（`analyze_stock`
+> 及 `--portfolio`/`--fx-rates` CLI）、`output-format-template.md` 与 `docs/SKILL.md`。
+> 测试：`tests/test_portfolio_analysis.py`（10 用例）+ `tests/test_output_format.py`（+1 契约用例），全套 342 passed。
 
 - **差异**：`p2_schedule.py` 是策略轮动模拟，`store.py` 的 portfolio 是账户快照，均未实现用户 holdings 输入和组合暴露分析。
 - **范围**：支持 base currency、持仓数量/权重、成本价、币种、行业、风险容忍度和可配置集中度上限；计算总资产、单股/行业/市场/币种暴露、高风险暴露、浮盈亏、股息贡献、波动率、回撤、现金比例及增加该标的后的边际风险。
@@ -897,7 +912,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 
 #### N-10 补齐硬闸门与契约测试
 
-> **部分进展**：`RSI > 80` 与 `MA5 bias > 5%` 两条技术硬闸门及 N-01~N-06 契约测试已落地（`tests/test_decision_contract.py`、`tests/test_fundamentals.py`、`tests/test_valuation.py`、`tests/test_risk_analysis.py`）；剩余组合、thesis 与报告生成契约测试待 N-07~N-09 完成后补齐。
+> **部分进展**：`RSI > 80` 与 `MA5 bias > 5%` 两条技术硬闸门及 N-01~N-07 契约测试已落地（`tests/test_decision_contract.py`、`tests/test_fundamentals.py`、`tests/test_valuation.py`、`tests/test_risk_analysis.py`、`tests/test_portfolio_analysis.py`）；剩余 thesis 与报告生成契约测试待 N-08~N-09 完成后补齐。
 
 - **差异**：`calc_trend_score()` 对 RSI 和 Bias 主要是降分，尚未显式保证 `RSI > 80`、`MA5 bias > 5%` 永不产生 `BUY_CANDIDATE`；现有测试未覆盖新版完整输出契约、基本面、风险、组合、thesis 和报告。
 - **范围**：在技术决策层增加两条显式 gate，并区分技术短中期与长期例外；补充 ticker、市场规则、币种、数据回退、错误 JSON、估值分类、风险对象、组合、thesis、报告和 disclaimer 测试。
@@ -926,9 +941,9 @@ N-01 统一输出/错误/数据质量 ✅
   -> N-04 基本面 ✅
   -> N-05 估值 ✅
   -> N-06 风险分类 ✅
-  -> N-07 组合分析（← 下一步） + N-08 thesis
+  -> N-07 组合分析 ✅ + N-08 thesis（← 下一步）
   -> N-09 报告生成
-  -> N-10 全量契约测试（技术硬闸门与 N-01~N-06 契约已完成，余项随 N-07~N-09 补齐）
+  -> N-10 全量契约测试（技术硬闸门与 N-01~N-07 契约已完成，余项随 N-08~N-09 补齐）
   -> N-11/N-12 文档与 skill 路由收口
 ```
 

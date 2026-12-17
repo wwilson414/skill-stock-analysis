@@ -684,6 +684,20 @@ Report:
 - Suggested max position
 - Whether adding increases portfolio risk
 
+Implementation (`references/portfolio_analysis.py`, N-07):
+
+- CLI: pass `--portfolio <json_or_path>` and optional `--fx-rates <json_or_path>`
+  to `stock_data_fetcher.py`.
+- Top-level `user_portfolio` (`schema_type: "user_portfolio_analysis"`) reports
+  total portfolio value, `weight_basis`, `fx_basis`, exposures, unrealized P&L,
+  dividend yield contribution, weighted volatility/drawdown, concentration breaches,
+  rebalancing suggestions, and per-item `missing_warnings` (missing `industry`,
+  `cost_price`, `current_price`, or FX rate — never invented).
+- Per-stock `portfolio_fit` (`schema_type: "user_portfolio_fit"`) computes
+  `suggested_max_position`, marginal post-trade risk, and explainable action
+  (`ADD` / `HOLD` / `REDUCE` / `DO_NOT_ADD`), strictly isolated from `store.py`'s
+  paper-trading `portfolio` snapshot table.
+
 ---
 
 # 16. Investment Thesis
