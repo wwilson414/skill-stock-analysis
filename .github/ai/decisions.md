@@ -3,13 +3,13 @@ document: decisions
 project: skill-stock-analysis
 updated: 2026-09-17
 status: active
-companion: .github/handoff/HANDOFF.md
+companion: .github/ai/handoff.md
 ---
 
 # Stock-Analysis Skill — 决策记录
 
 > **职责**：记录方法论、架构和产品决策，以及支持或推翻它们的证据。
-> **文档分工**：`README.md` 是使用者入口；`docs/SKILL.md` 是 Agent 工作流；`.github/handoff/HANDOFF.md` 是当前状态、运行手册和任务 backlog；本文件回答“为什么这样做”。
+> **文档分工**：`README.md` 是使用者入口；`docs/SKILL.md` 是 Agent 工作流；`.github/ai/handoff.md` 是当前状态、运行手册和任务 backlog；本文件回答“为什么这样做”。
 > **保留规则**：决策被推翻或关闭时不删除原记录，改为 `❌` 并补充推翻证据；新增或修改记录必须带日期和证据。
 
 ## 决策索引
@@ -92,11 +92,11 @@ companion: .github/handoff/HANDOFF.md
 - `stock_news_em` 中文列名别名兼容 + 空载荷行过滤 + 空结果重试 1 次再降级；
 - `_ensure_reference_modules()` 模块自动定位（`$SDF_REFERENCES_DIR` → 脚本目录 → `<script>/references` → `<cwd>/references` → 向上逐级）。
 
-## D11 ✅ 文档体系收敛（2026-09-15）
+## D11 ✅ 文档体系收敛（2026-09-15，2026-09-17 迁入 `.github/ai/`）
 
-- `NEXT_STEPS.md` 内容并入 `.github/handoff/HANDOFF.md`（§14 收尾修复 / §15 优化方向）后删除；
-- `ROADMAP.md` 并入 `.github/handoff/HANDOFF.md` §16 研究档案后删除（2026-09-15）；
-- 新增本文件（`.github/handoff/DECISIONS.md`）；四份文档分工见文首。
+- `NEXT_STEPS.md` 内容并入 `.github/ai/handoff.md`（§14 收尾修复 / §15 优化方向）后删除；
+- `ROADMAP.md` 并入 `.github/ai/handoff.md` §16 研究档案后删除（2026-09-15）；
+- 新增本文件（现位于 `.github/ai/decisions.md`，原 `.github/handoff/DECISIONS.md`）；四份文档分工见文首。
 
 ---
 
@@ -132,8 +132,19 @@ companion: .github/handoff/HANDOFF.md
 
 ---
 
-## 研究与优化约束（2026-09-15 评审定稿，行动清单见 HANDOFF §15）
+## 研究与优化约束（2026-09-15 评审定稿，2026-09-17 同步状态，行动清单见 `handoff.md` §15）
 
-- ✅ **采纳，立即做（P1，确定性缺口）**：估值字段兜底（O-1 已于 2026-09-16 完成 ✅）/ 盘中 bar 标记与 vol_ratio 口径（O-2 已于 2026-09-16 完成 ✅，见 D14）/ 实时名称回填 / 解禁替代源 / 卡片硬闸门行 / `daily_update.py` 日常自动化。
-- ⚠️ **有条件采纳（P2，走 D9 流程）**：mom_confirm 换裸 20 日动量或 OBV / 组件级概率校准驱动仓位 / downtrend 死分支放宽（研究）或删除（简化）/ 新闻事件分类与公司专属过滤 / 按 phase 差异化持有期。
+- ✅ **采纳，立即做（P1，确定性缺口——已全部完成）**：
+  - 估值字段兜底（O-1，2026-09-16 ✅，见 D12）
+  - 盘中 bar 标记与 vol_ratio 口径（O-2，2026-09-16 ✅，见 D14）
+  - 实时名称回填（O-3，2026-09-16 ✅，见 `handoff.md` §15.4）
+  - 解禁替代源（O-4，2026-09-17 ✅，EM 优先 + Sina 回退）
+  - 卡片硬闸门行（O-5，2026-09-17 ✅，`Hard Gates` 行 + 契约测试）
+  - `daily_update.py` 日常自动化（O-6，2026-09-17 ✅，含 `cron/daily_update.cron.example`）
+- ⚠️ **有条件采纳（P2，走 D9 流程）**：
+  - `mom_confirm` 换裸 20 日动量或 OBV（O-7，⚠️ 2026-09-17 已验证，random holdout 劣于默认，不替换生产默认，保留研究开关）
+  - 组件级概率校准驱动仓位（O-8，⚠️ 2026-09-17 已验证，固定池未过 OOT Brier，不接入仓位）
+  - `downtrend` 死分支放宽（研究）或删除（简化）（O-9，待做）
+  - 新闻事件分类与公司专属过滤（O-10，待做）
+  - 按 phase 差异化持有期（O-11，待做）
 - ❌ **默认拒绝**：为提高 coverage / PF / 曲线美观而调参（D4/D5 先例）；用总分做概率或跨 phase 比较（P1-7 证伪）。

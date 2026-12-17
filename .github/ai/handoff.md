@@ -4,7 +4,7 @@ project: skill-stock-analysis
 updated: 2026-09-17
 status: active
 owner: maintainer
-decision_log: .github/handoff/DECISIONS.md
+decision_log: .github/ai/decisions.md
 ---
 
 # Stock-Analysis Skill — Handoff
@@ -18,28 +18,28 @@ decision_log: .github/handoff/DECISIONS.md
 |---|---|---|
 | 当前状态 | 阶段结果、核心指标、已交付能力 | §1–§3、§7–§9 |
 | 运行手册 | 文件地图、复跑命令、新会话清单、模拟盘流程 | §4–§6、§11–§13 |
-| 工程记录 | 收尾修复、优化方向、决策约束 | §14–§15、`DECISIONS.md` |
+| 工程记录 | 收尾修复、优化方向、决策约束 | §14–§15、`decisions.md` |
 | 历史档案 | P0–P4 研究证据与负知识 | §16 |
 | 后续任务 | 按 P0/P1/P2 排序的需求差异 | §17 |
 
 ### 当前快照
 
-- P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环。
-- 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `DECISIONS.md` D5。
-- 系统可上模拟盘，但新版需求中的基本面、完整估值、用户组合、投资 thesis 和结构化报告仍属于 §17 待办。
-- 测试基线：`python3 -m pytest tests/ -q` → **171 passed**。
+- P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环；§15 P1（O-1~O-6）全部完成。
+- 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `decisions.md` D5。
+- §17 中 **N-01 ~ N-06 已落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、市场规则归一化、基本面数据层与五维分析、完整估值工作流、九类四级分析风险分类模型）；用户组合（N-07）、投资 thesis（N-08）和结构化报告（N-09）仍属于 §17 待办。
+- 测试基线：`pytest tests/ -q` → **331 passed**（Python 3.15.3 `.venv` 实跑全绿）。
 
 ### 下一步
 
-1. 按 §17 的 N-01 → N-03 固定统一输出、错误、数据质量和市场规则契约。
-2. 按 N-04 → N-06 补齐基本面、估值和股票风险分类；在此之前不把技术结果包装为完整长期投资结论。
-3. 按 N-07 → N-12 完成组合、thesis、报告、测试和文档路由收口。
+1. 按 §17 的 N-07 实现用户组合分析（独立于 `store.py` 模拟盘账户快照）。
+2. 按 N-08 → N-10 完成 investment thesis 记录与复核、结构化报告生成和全量契约测试。
+3. 按 N-11 → N-12 完成文档、模板与 skill 路由收口。
 
 ### 记录约定
 
 - `✅`：已完成或当前生效；`⚠️`：有条件生效/需要后续验证；`❌`：已否决或关闭。
 - §14–§17 是可执行记录；§16 是历史研究档案，不作为新的任务清单。
-- 方法论、架构和拒绝项记录在 [.github/handoff/DECISIONS.md](DECISIONS.md)；实现任务记录在本文件 §17。
+- 方法论、架构和拒绝项记录在 [.github/ai/decisions.md](decisions.md)；实现任务记录在本文件 §17。
 
 ---
 
@@ -132,16 +132,23 @@ decision_log: .github/handoff/DECISIONS.md
 ## 4. 文件结构（运行手册）
 
 ```
-.github/handoff/
-├── HANDOFF.md            # 当前状态、运行手册、待办和研究档案
-└── DECISIONS.md          # 生效/否决决策及其证据
+.github/ai/
+├── handoff.md            # 当前状态、运行手册、待办和研究档案
+├── decisions.md          # 生效/否决决策及其证据
+└── task-stat.schema.json # 任务状态结构定义
+
+cron/
+└── daily_update.cron.example # O-6 日常刷新与周末回放 cron 示例
 
 docs/
 ├── SKILL.md              # Agent 工作流与调用约束
 └── requirement.md        # 产品需求基线
 
 references/
-├── stock_data_fetcher.py   # 核心：analyze_stock() / backtest_stock() / calc_trend_score()
+├── stock_data_fetcher.py   # 核心：analyze_stock() / build_decision() / backtest_stock() / calc_trend_score()
+├── fundamentals.py         # N-04: 基本面抓取（akshare→yfinance）与五维度分析
+├── valuation.py            # N-05: 完整估值信封、可比性/异常校验、分位/PEG/估值区间与 6 档分类
+├── risk_analysis.py        # N-06: 股票分析风险分类模型（9 类 × 4 级 + INSUFFICIENT_DATA，与执行风控分离）
 ├── mr_signal.py            # P1-5: 均值回归 + 候选组件（compute_components）
 ├── signal_combo.py         # P4-1: 分 phase 组合信号（compute_combo_signal / combo_signal_series）
 ├── p0_backtest.py          # P0: 证据扩展 harness
@@ -149,6 +156,7 @@ references/
 ├── p2_execution.py         # P2: 执行重定价 harness（四口径）
 ├── p2_schedule.py          # P2-12: rotation-portfolio 模拟
 ├── p4_combo_backtest.py    # P4-1b: 组合 vs 单一信号回测对比（--save-store 灌库）
+├── daily_update.py         # O-6: 日常灌库与回放编排入口
 ├── store.py                # P4-3: SQLite 持久层（signals/trades/portfolio）
 ├── paper_trader.py         # P4-4: 模拟盘回放引擎（T+1/涨跌停/费用/风控闸门/绩效）
 ├── risk_monitor.py         # P4-5: 风控监控（仓位/止损/熔断/EOD 报告）
@@ -165,6 +173,7 @@ reports/
 ├── p2_schedule.json        # P2-12 组合模拟
 ├── p4_combo_backtest.json  # P4-1b/1c 组合回测验收
 ├── p4_paper_trader_oos.json # P4-4c 样本外回放验收（Sharpe 0.54 / dd 7.31% / PF 1.405 / coverage 20.5%）
+├── o7_mom_confirm_ab.json  # O-7 mom_confirm 研究 A/B
 ├── o8_component_calibration_fixed.json  # O-8 固定池 OOT 校准
 ├── o8_component_calibration_random.json # O-8 random holdout 校准
 └── signals.db              # P4-3 SQLite 持久层（gitignore，可由缓存重建）
@@ -184,10 +193,14 @@ tests/
 ├── test_bar_partial.py     # O-2 盘中 bar 标记 + vol_ratio 折算 22 项
 ├── test_name_unify.py      # O-3 realtime.name 统一中文名（CJK 清洗 + 回填链）16 项
 ├── test_unlock_fallback.py # O-4 解禁多源回退 + 闸门状态 3 项
-├── test_output_format.py   # O-5 决策卡片 Hard Gates 展示契约 2 项
+├── test_output_format.py   # O-5/N-02/N-05/N-06 决策卡片 Hard Gates / 决策 / 估值 / 风险展示契约 8 项
 ├── test_daily_update.py    # O-6 日常编排参数与阶段选择 3 项
-└── test_component_calibration.py # O-8 组件概率校准 3 项
-（合计 171 项：`python3 -m pytest tests/ -q` 全绿，~0.5s）
+├── test_component_calibration.py # O-8 组件概率校准 3 项
+├── test_decision_contract.py # N-01/N-02/N-03 输出/错误/质量/决策/市场规则契约 55 项
+├── test_fundamentals.py    # N-04 基本面抓取、五维分析与决策集成 25 项
+├── test_valuation.py       # N-05 估值信封、异常/跨币种/口径校验、区间与决策集成 30 项
+└── test_risk_analysis.py   # N-06 九类四级风险分类、缺失保护、职责分离与决策联动 44 项
+（合计 331 项：`pytest tests/ -q` 全绿）
 ```
 
 ---
@@ -407,6 +420,13 @@ RISK = {"max_per_stock": 0.20, "max_per_phase": 0.60, "stop_loss_pct": 0.08, "ci
 ## 10. 关键 Git Commits（变更索引）
 
 ```
+2c4010a N-04: fundamentals data layer + 5-dimension analysis + decision integration（+25 tests）
+6d89141 feat: N-01/N-02/N-03 unified output/error/data-quality contract, decision object, market rules; 230 tests green
+eb43018 configure .github/ai docs + O-4/O-5/O-6/O-7/O-8（unlock fallback, Hard Gates, daily_update, calibration）
+3472021 feat: O-3 unify realtime.name to the resolved Chinese display name; 158 tests green
+6d401f8 feat: O-2 intraday partial-bar flag + session pro-rated vol_ratio; 142 tests green
+a41a515 feat: O-1 valuation fallback chain + tencent promoted to first data source; 120 tests green
+45abbaa docs: merge ROADMAP & NEXT_STEPS into handoff/decisions + store/random-universe fixes
 9bf6a8a hardening: P4 combo 模块自动定位（$SDF_REFERENCES_DIR → 脚本目录 → cwd/references → 向上）
 f770c7d hardening: THS 429 退避重试 + akshare 中文名回退；修复空新闻根因（中文列名）+ 空载荷过滤 + 重试
 b86f541 P4-4c: 样本外回放验收（Sharpe 0.54/max_dd 7.3% 通过；PF/coverage 遗留）
@@ -440,10 +460,10 @@ c798383 P0: expand backtest evidence base
 cd /home/wwei/workspace/skill-stock-analysis
 
 # 2. 读交接文档 + 决策记录
-cat .github/handoff/HANDOFF.md .github/handoff/DECISIONS.md
+cat .github/ai/handoff.md .github/ai/decisions.md
 
 # 3. 验证环境
-python3 -m pytest tests/ -q          # 171 passed
+python3 -m pytest tests/ -q          # 331 passed
 python3 references/p0_backtest.py    # P0 全量（缓存 <2 min）
 
 # 4. P4 已收官（4/4 指标达成）；新版需求差异与后续任务见 §17：
@@ -495,7 +515,7 @@ python3 references/paper_trader.py --db reports/signals.db \
 ## 14. 收尾修复记录（已完成，2026-09-15）
 
 > 本节内容来自原 `NEXT_STEPS.md`——该文档已并入本文档（本节 + §15）后删除。
-> 数据链路硬化（2026-09-14）见 §6；决策与拒绝项见 `DECISIONS.md`。
+> 数据链路硬化（2026-09-14）见 §6；决策与拒绝项见 `decisions.md`。
 
 | 问题 | 修复 |
 |---|---|
@@ -512,8 +532,8 @@ python3 references/paper_trader.py --db reports/signals.db \
 
 ## 15. 优化方向与优先级（待办 backlog，2026-09-15 评审定稿）
 
-> 评审原则：预期信息增量 × 实现成本 × 过拟合风险。研究类改动（P2）必须走 DECISIONS.md D9 的流程
-> （先验设计 → 冻结池 → holdout 复现 → 样本内调参 → 样本外验收）；决策与拒绝项记录在 DECISIONS.md。
+> 评审原则：预期信息增量 × 实现成本 × 过拟合风险。研究类改动（P2）必须走 `decisions.md` D9 的流程
+> （先验设计 → 冻结池 → holdout 复现 → 样本内调参 → 样本外验收）；决策与拒绝项记录在 `decisions.md`。
 
 ### P1 立即做（确定性缺口，无过拟合风险）
 
@@ -548,7 +568,7 @@ python3 references/paper_trader.py --db reports/signals.db \
 | O-17 | 硬化链路单测（_ensure_reference_modules / fuyao 重试 / 新闻别名） | 96 项测试集中在研究层，链路层裸奔 |
 | O-18 | 小仓位实盘试点 | 全部验证为回放，未暴露真实成交摩擦 |
 
-### 拒绝清单（先例见 DECISIONS.md D4/D5）
+### 拒绝清单（先例见 `decisions.md` D4/D5）
 
 - 为提高 coverage / PF / 曲线美观而调参——默认拒绝，除非有新的独立证据
 - 用总分做概率或跨 phase 比较——P1-7 已证伪
@@ -708,7 +728,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
   "动量负 IC 是执行伪影"的假设。
 - verdict：mr_score 下跌段 net edge 被交易成本淹没；comp_vol 唯一穿越费用，但 Sharpe<0.1、dd~87%。
 
-### 16.4 明确不做 / 已否决（决策依据详见 DECISIONS.md）
+### 16.4 明确不做 / 已否决（决策依据详见 `decisions.md`）
 
 - ~~按回测 IC 直接改 `_DEFAULT_WEIGHTS`~~ —— A/B 已证明无效，且反预测样本上危险（→ D4）
 - ~~给下跌段调低动量权重以"修复"负 IC~~ —— 符号问题，权重只能改幅度
@@ -742,40 +762,62 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 
 ## 17. 新版需求差异与后续任务（当前 backlog，2026-09-17）
 
-> 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准，针对当前代码静态核对后新增。
-> 结论来自 `references/stock_data_fetcher.py`、`risk_monitor.py`、`store.py`、`output-format-template.md` 及现有测试；本次仅更新交接文档，未修改实现。
-> 当前已知测试基线仍为 `python3 -m pytest tests/ -q` → 171 passed（本次审计未重跑）。
+> 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准。
+> **当前进度**：`N-01` ~ `N-06` 已实现并验证；当前测试基线 `pytest tests/ -q` → **331 passed**。下一步推进 `N-07`。
 
 ### 17.1 已确认落地的能力边界
 
-- A 股、港股、美股识别，行情/K 线多源降级，前复权数据，以及 `data_source`、`fetch_errors`、`as_of`、`adjustment` 等基础字段已存在。
-- MA、MACD、RSI、成交量、Bias、相对强弱、ATR 止损/目标、R:R、phase-aware combo、盘中 bar 标记已实现并有测试。
+- A 股、港股（含 `HK00700` / `0700.HK` / `00700.HK`）、美股统一识别与归一化，行情/K 线多源降级，前复权数据，以及 `success`/`status`、结构化 `errors[]`、`currency`、`market_rules`、`data_quality` 等统一契约已落地（N-01、N-03）。
+- MA、MACD、RSI、成交量、Bias、相对强弱、ATR 止损/目标、R:R、phase-aware combo、盘中 bar 标记及统一 `decision` 决策对象（含 `RSI > 80` / `MA5 bias > 5%` 技术硬闸门）已落地（N-02、N-10 部分）。
+- 基本面数据层与五维度分析（`references/fundamentals.py`，CLI `--fundamentals`）及长期视角无基本面证据时的决策降级已落地（N-04；`competitive_position` 同业入口待 N-07）。
+- 完整估值工作流（`references/valuation.py`，默认本地分析 + CLI `--valuation` 远端扩展）已落地（N-05）：覆盖 PE/PB/PS/PCF/EV-EBITDA/股息率、6 档严格枚举、异常负 PE/PB 护栏、跨币种与 TTM/年度可比性校验、历史分位、同业/市场对比、PEG、估值区间与安全边际，并接入 `build_decision()` 影响置信度、风险与闸门。
+- 股票分析风险分类模型（`references/risk_analysis.py`，N-06）已落地：覆盖 9 类风险（`financial`/`business`/`valuation`/`technical`/`market`/`liquidity`/`policy`/`currency`/`portfolio_concentration`）× 4 级严重度（`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`）+ 无证据 `INSUFFICIENT_DATA` 护栏，接入 `analyze_stock()` 与 `build_decision()`，并与执行层 `risk_monitor.py` 严格分离。
 - 新闻搜索/情绪摘要、T+1/涨跌停/费用执行模拟、模拟盘回放、RiskMonitor、SQLite signals/trades/portfolio 持久化、回测/校准/A-B 工具已实现。
-- 估值目前只具备 P/E、P/B 的部分多源回退；这不等同于完整估值工作流。
-- `risk_monitor.py` 的仓位/止损/熔断是执行风控；这不等同于 requirement 要求的股票风险分类模型。
-- `store.py` 的 portfolio 是模拟盘日快照；这不等同于用户持仓组合分析。
+- `risk_monitor.py` 的仓位/止损/熔断是执行风控，与 `risk_analysis.py` 分析风险分类职责已严格分离。
+- `store.py` 的 portfolio 是模拟盘日快照；这不等同于用户持仓组合分析（N-07 待做）。
 
 ### 17.2 P0：先完成统一契约与核心分析能力
 
-#### N-01 统一结构化输出、错误与数据质量契约
+#### N-01 ✅ 统一结构化输出、错误与数据质量契约
+
+> **状态（2026-09-17 更新）：已实现并验证（commit `6d89141`）。** `analyze_stock()` 与
+> `main()` 输出统一 `success` / `status`（`success|partial|failure|no_data`）、结构化
+> `errors[]`（`{code, message, error_code, retryable}`，保留 `error`/`type` 兼容别名）
+> 与单股 `data_quality`（`level`/`score`/`missing_fields`/`caveats`/`confidence_impact`/
+> `fallback_used`/`sources`/`as_of`/`adjustment`/`fetch_time`）。测试覆盖于
+> `tests/test_decision_contract.py`。
 
 - **差异**：CLI 当前主要输出 `stocks`、`errors[]`、`total_success`；缺少统一的 `success` 和 `{code, message, retryable}` 错误对象。单股结果缺少 `currency`、显式 `fallback_used`、质量等级、缺失字段、质量 caveat 及对 confidence 的影响。
 - **范围**：统一 `analyze_stock()` 与 `main()` 的成功、部分成功、全失败、无数据和重试错误结构；记录实际使用的数据源与回退链，不把可用库列表当作实际来源；保留部分股票失败时的可用结果。
 - **验收**：成功/部分失败/全失败/无效 ticker/数据源超时均输出 schema 一致的 JSON；A-share/HK/US 均有正确 `currency`；每份结果有 `as_of`、更新时间、调整方式、来源、fallback、缺失数据和质量影响。
 
-#### N-02 统一决策状态与决策证据对象
+#### N-02 ✅ 统一决策状态与决策证据对象
+
+> **状态（2026-09-17 更新）：已实现并验证（commit `6d89141`）。** `build_decision()`
+> 输出规范枚举 `state`（`STRONG_AVOID` 至 `RECHECK_REQUIRED`）、`horizon`/`intent`、
+> `confidence`、`supporting_evidence`/`opposing_evidence`、`hard_gates`（含 N-10 的
+> `RSI > 80` 与 `MA5 bias > 5%` 两条技术硬闸门）、`key_risks`、`suggested_action_range`、
+> `position_size_suggestion`、`re_evaluation_triggers`、`data_quality_warning`、
+> `assumptions`、`market_rules` 与固定 `disclaimer`，并已同步卡片模板与测试
+> （`tests/test_decision_contract.py`、`tests/test_output_format.py`）。
 
 - **差异**：代码仍输出 `trend_score.signal` 的 `strong_buy/buy/hold/wait/sell/strong_sell`，未输出 requirement/SKILL 要求的 `STRONG_AVOID`、`AVOID`、`WATCHLIST`、`BUY_CANDIDATE`、`SMALL_POSITION_ONLY`、`HOLD`、`REDUCE`、`SELL_OR_EXIT`、`RECHECK_REQUIRED`。
 - **范围**：增加意图/期限感知的 decision-support 层，区分技术交易与长期投资；补齐 confidence、supporting/opposing evidence、key risks、suggested action range、position-size suggestion、re-evaluation triggers、data quality warning 和 disclaimer。技术分数只能作为输入，不能单独生成长期投资结论。
 - **验收**：每个决策只能落在允许枚举；技术硬闸门、基本面缺失、估值缺失、组合集中度和低数据质量能降低或阻断决策；长期分析保留技术弱势的 `WATCHLIST`/`SMALL_POSITION_ONLY` 例外。
 
-#### N-03 补齐市场归一化与交易规则对象
+#### N-03 ✅ 补齐市场归一化与交易规则对象
+
+> **状态（2026-09-17 更新）：已实现并验证（commit `6d89141`）。** `classify_stock()`
+> 统一归一化 `HK00700` / `0700.HK` / `00700.HK` 与 A 股前后缀，新增 `market_currency()`
+> （`CNY`/`HKD`/`USD`）与 `market_rules()`（`exchange`/`currency`/`t_plus_1`/`lot_size`/
+> `has_limit_up_down`/`limit_up_pct`/`limit_down_pct`/`trading_calendar_ref`/`execution_notes`）。
+> 测试覆盖于 `tests/test_decision_contract.py`。
 
 - **差异**：`classify_stock()` 支持 `HK00700`，但不支持需求明确列出的 `0700.HK`；结果没有币种字段，也没有独立的市场规则对象。
 - **范围**：统一 HK ticker 输入/输出；增加 A-share/HK/US 的 currency、交易所/市场、lot size、交易日、T+1、涨跌停/熔断及执行限制字段，并让报告显式引用这些限制。
 - **验收**：`HK00700`、`0700.HK`、`AAPL`、A 股后缀/前缀均归一到同一内部标识；三市场货币和规则测试覆盖；原有回测代码行为不回归。
 
-#### N-04 实现基本面数据层与基本面分析
+#### N-04 ✅ 实现基本面数据层与基本面分析
 
 > **状态（2026-09-17 更新）：已实现并验证。** `references/fundamentals.py` 提供
 > `fetch_fundamentals(market, code)`（统一 envelope：market/code/currency/source/
@@ -798,13 +840,36 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 - **范围**：建立市场差异可容纳的财报 schema，记录报告期、币种、来源、单位、TTM/年度口径和缺失原因；实现基础质量维度（profitability、growth、cash flow quality、financial safety、competitive position）及同业比较入口；数据不可用时返回缺失状态并降低置信度，不填充猜测值。
 - **验收**：A/H/US 至少能解析可获得的共同指标；字段缺失可逐项表达；基本面分析可独立于技术分析运行；没有基本面证据时不能生成长期 `BUY_CANDIDATE`。
 
-#### N-05 实现完整估值工作流
+#### N-05 ✅ 实现完整估值工作流
+
+> **状态（已实现并验证）：** `references/valuation.py` 提供
+> `fetch_valuation(market, code, realtime, fundamentals, fetch_extra)`（统一 N-01/N-04
+> 信封：currency/financial_currency/period_type/metric_period_types/metrics(7 keys)/
+> missing/historical/status，零网络默认合并本地行情+基本面，`--valuation` 启用
+> yfinance→akshare 扩展抓取，全失败不抛错）与 `analyze_valuation()`（严格枚举
+> `LOW`/`REASONABLE`/`SLIGHTLY_EXPENSIVE`/`EXPENSIVE`/`EXTREME`/`INSUFFICIENT_DATA`、
+> 异常负/零 PE/PB/PS/PCF/EV-EBITDA 护栏、跨市场币种与 TTM/年度可比性校验、
+> 历史分位、同业/市场相对比较、PEG、`valuation_range` 估值区间与 `margin_of_safety_pct`）。
+> 已挂接 `analyze_stock()` 与 `build_decision()`（影响 confidence、key_risks、
+> hard_gates 及长期视角优先 `valuation_range`），同步更新模板与文档。
+> 测试：`tests/test_valuation.py`（30 用例）+ `tests/test_output_format.py`（+1 契约用例），全套 286 passed。
 
 - **差异**：已有 P/E、P/B 回退，部分来源带 P/S、P/CF；未实现 EV/EBITDA、股息率、历史分位、同业/市场比较、成长调整估值、margin of safety、估值范围和 `LOW` 至 `INSUFFICIENT_DATA` 分类。
 - **范围**：在 N-01 的来源/报告期 schema 上补齐可用估值指标及估值分类；对缺失或口径不一致的字段标记不可比；长期分析优先输出估值区间而非伪精确目标价。
 - **验收**：估值分类只能使用规范枚举；全字段不可用时为 `INSUFFICIENT_DATA`；跨市场货币、TTM/年度和异常负 PE 均有测试；估值结论能进入决策层并影响 confidence。
 
-#### N-06 建立分析风险分类模型，与执行风控分离
+#### N-06 ✅ 建立分析风险分类模型，与执行风控分离
+
+> **状态（已实现并验证）：** `references/risk_analysis.py` 提供 `analyze_risk()`
+> 覆盖 9 类风险（`financial` / `business` / `valuation` / `technical` / `market` /
+> `liquidity` / `policy` / `currency` / `portfolio_concentration`）× 4 级严重度
+> （`LOW` / `MEDIUM` / `HIGH` / `CRITICAL`）及无证据时的 `INSUFFICIENT_DATA`（不伪造
+> 风险事实并输出 `data_warnings`），统一输出 `{category, category_label, severity, status,
+> evidence, evidence_items, impact, monitoring_indicator}`；已挂接 `analyze_stock()`
+> 与 `build_decision()`（`CRITICAL` 阻断入场、`HIGH` 阻断 `BUY_CANDIDATE` 并降低
+> `confidence`，更新 `key_risks` 与 `risk_analysis` 字段），并与模拟盘执行风控
+> `references/risk_monitor.py` 严格分离。同步更新模板与 `docs/SKILL.md`。
+> 测试：`tests/test_risk_analysis.py`（44 用例）+ `tests/test_output_format.py`（+1 契约用例），全套 331 passed。
 
 - **差异**：`RiskMonitor` 目前只负责仓位、phase、止损、熔断和 EOD；没有 financial/business/valuation/technical/market/liquidity/policy/currency/portfolio concentration 九类风险及 LOW/MEDIUM/HIGH/CRITICAL 等级。
 - **范围**：新增股票分析风险对象 `{category, severity, evidence, impact, monitoring_indicator}`；接入市场规则、数据质量、估值、财务和组合上下文；保留 `RiskMonitor` 作为模拟盘执行层，不混用两套职责。
@@ -832,6 +897,8 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 
 #### N-10 补齐硬闸门与契约测试
 
+> **部分进展**：`RSI > 80` 与 `MA5 bias > 5%` 两条技术硬闸门及 N-01~N-06 契约测试已落地（`tests/test_decision_contract.py`、`tests/test_fundamentals.py`、`tests/test_valuation.py`、`tests/test_risk_analysis.py`）；剩余组合、thesis 与报告生成契约测试待 N-07~N-09 完成后补齐。
+
 - **差异**：`calc_trend_score()` 对 RSI 和 Bias 主要是降分，尚未显式保证 `RSI > 80`、`MA5 bias > 5%` 永不产生 `BUY_CANDIDATE`；现有测试未覆盖新版完整输出契约、基本面、风险、组合、thesis 和报告。
 - **范围**：在技术决策层增加两条显式 gate，并区分技术短中期与长期例外；补充 ticker、市场规则、币种、数据回退、错误 JSON、估值分类、风险对象、组合、thesis、报告和 disclaimer 测试。
 - **验收**：两个极端条件无论其他分数多高都不能产生技术 `BUY_CANDIDATE`；完整测试覆盖成功、失败、部分数据和跨市场场景。
@@ -853,21 +920,21 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 ### 17.5 执行顺序与依赖
 
 ```text
-N-01 统一输出/错误/数据质量
-  -> N-02 决策状态与证据
-  -> N-03 市场归一化与规则
-  -> N-04 基本面
-  -> N-05 估值
-  -> N-06 风险分类
-  -> N-07 组合分析 + N-08 thesis
+N-01 统一输出/错误/数据质量 ✅
+  -> N-02 决策状态与证据 ✅
+  -> N-03 市场归一化与规则 ✅
+  -> N-04 基本面 ✅
+  -> N-05 估值 ✅
+  -> N-06 风险分类 ✅
+  -> N-07 组合分析（← 下一步） + N-08 thesis
   -> N-09 报告生成
-  -> N-10 全量契约测试
+  -> N-10 全量契约测试（技术硬闸门与 N-01~N-06 契约已完成，余项随 N-07~N-09 补齐）
   -> N-11/N-12 文档与 skill 路由收口
 ```
 
 **优先级裁决：**
 
-1. 先做 N-01 至 N-03，先固定跨市场输入、错误、数据质量和决策输出边界，后续模块不得各自发明字段。
-2. 再做 N-04 至 N-06，补齐长期投资所需的基本面、估值和风险证据；在此之前不得把当前技术结果包装成完整长期投资结论。
+1. ~~先做 N-01 至 N-03~~（✅ 已完成），已固定跨市场输入、错误、数据质量和决策输出边界，后续模块不得各自发明字段。
+2. ~~完成 N-04 至 N-06~~（✅ N-04、N-05、N-06 已完成），已补齐长期投资所需的基本面、估值和风险分类证据。
 3. 随后做 N-07 至 N-10，完成组合、thesis、报告和端到端测试，形成可供 AI 稳定消费的个人投资决策支持闭环。
 4. 最后做 N-11 至 N-12，文档以实际 schema 和测试为准；不把“SKILL.md 已写明”当作功能已实现。

@@ -303,6 +303,7 @@ Each `stocks[]` entry:
 | `trend_score` | `total`, `breakdown` (7 components), `signal` / `signal_cn`, `buy_gates[]`, `warnings[]` |
 | `combo` | Phase-aware combo: `phase`, `primary`, `primary_score`, `weight`, `secondary`, `secondary_score`, `gates[]`, `gate_results`, `gate_blocked`, `combo_score`, `context`. `null` when the helper modules are missing or the bar is still in warmup |
 | `fundamentals` *(with `--fundamentals`)* | N-04 fundamental layer: `{data, analysis}`. `data` = `{market, code, currency, source, fetched_at, period_type, report_period, metrics{15 keys}, missing{reason per gap}, status}` (`ok`/`partial`/`insufficient`); `analysis` = five dimension grades (`profitability`, `growth`, `cash_flow_quality`, `financial_safety`, `competitive_position`; levels `strong`/`ok`/`weak`/`insufficient`) + `overall` + `confidence_impact` (`none`/`minor`/`major`) + `warnings[]`. Missing values are never guessed — every gap is explained in `missing`. `null` when the flag is off or every source failed |
+| `valuation` *(always computed locally; `--valuation` adds remote enrichment)* | N-05 valuation workflow: `{data, analysis}`. `data` = unified envelope (`currency`, `financial_currency`, `period_type`, `metric_period_types`, `metrics{pe_ratio, pe_ttm, pb_ratio, ps_ratio, pcf_ratio, ev_ebitda, dividend_yield_pct}`, `missing`, `historical`, `status`); `analysis` = strict `classification` (`LOW` / `REASONABLE` / `SLIGHTLY_EXPENSIVE` / `EXPENSIVE` / `EXTREME` / `INSUFFICIENT_DATA`), `confidence_impact`, `abnormal_metrics`, `comparability` (currency & TTM/annual guards), `historical_percentile`, `peer_comparison`, `market_comparison`, `growth_adjusted` (PEG), `valuation_range`, `margin_of_safety_pct` |
 | `recent_bars` / `as_of` / `total_bars` | Last 10 bars (dates aligned to the indicator input), indicator cutoff date, bars fetched |
 | `news[]` *(with `--news`)* | `title`, `content`, `url`, `date`, `source`, `publisher`; the analyzer additionally sets `age_days`, `sentiment`, `event_type[]`, `major_risk` |
 | `news_summary` *(with `--news`)* | `sentiment_score` (14-day half-life, range [-1, 1]), `sentiment_label`, `counts`, `event_types[]`, `has_major_risk`, `dated_items`, `total_items`, `stale` |
@@ -345,6 +346,11 @@ Decision-layer hard rules (N-10) — each can block `BUY_CANDIDATE` on its own:
   (`fundamentals` absent or `analysis.overall = insufficient`) can never reach
   `BUY_CANDIDATE` — it demotes to `WATCHLIST`; a `major` fundamental confidence
   impact also lowers `confidence` one step
+- Valuation gate (N-05): `EXTREME` valuation blocks fresh `BUY_CANDIDATE` in any
+  horizon (`WATCHLIST` technical / `AVOID` long-term); in `long_term` mode,
+  `EXPENSIVE` or `INSUFFICIENT_DATA` valuation also blocks `BUY_CANDIDATE`
+  (`WATCHLIST`), and long-term `suggested_action_range` prefers `valuation_range`
+  over a precise target price
 
 These live in the decision layer only: `calc_trend_score` and the frozen backtest signal
 distribution are unchanged, so every `reports/*.json` research number still reproduces.

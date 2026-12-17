@@ -313,6 +313,22 @@ The script handles:
   `overall: insufficient`) the decision layer demotes to `WATCHLIST` and
   lowers confidence. `competitive_position` stays `insufficient` until the
   N-07 peer layer lands.
+- Valuation (N-05): always runs locally from available realtime + fundamental
+  metrics (`valuation: {data, analysis}`); pass `--valuation` for optional
+  remote enrichment (`EV/EBITDA`, `PS`, `PCF`, dividend yield, historical PE/PB
+  series). Outputs strict classification (`LOW` to `INSUFFICIENT_DATA`),
+  abnormal-multiple flags (negative/zero PE/PB never scored as cheap), currency
+  and TTM/annual comparability guards, historical percentile, peer/market
+  comparison, PEG, `valuation_range`, and `margin_of_safety_pct`, feeding
+  `decision` confidence, risks, and gates.
+- Risk Analysis (N-06): `references/risk_analysis.py` (`analyze_risk()`) always
+  evaluates the 9 analytical risk categories (`financial`, `business`,
+  `valuation`, `technical`, `market`, `liquidity`, `policy`, `currency`,
+  `portfolio_concentration`) across 4 graded levels (`LOW`/`MEDIUM`/`HIGH`/
+  `CRITICAL`) plus `INSUFFICIENT_DATA` when evidence is missing (never invented).
+  Attached at `risk_analysis` and `decision.risk_analysis`, feeding `decision`
+  gates, `key_risks`, and `confidence`. Strictly separated from paper-trading
+  execution controls in `references/risk_monitor.py`.
 
 MCP or additional data tools may be used for:
 
@@ -618,6 +634,19 @@ Each risk flag should include:
 - Evidence
 - Impact
 - Monitoring indicator
+
+Implementation (`references/risk_analysis.py`, N-06):
+
+- `analyze_stock()` attaches `risk_analysis` with `categories`, `flags`, `active_flags`,
+  `overall_risk_level`, `weighted_score`, `insufficient_categories`, `data_warnings`,
+  and `confidence_impact`.
+- Missing category evidence emits `severity: "INSUFFICIENT_DATA"` and `data_warnings`
+  rather than fabricating `LOW` risk facts.
+- `CRITICAL` risk in any category blocks entry (`BUY_CANDIDATE` / `SMALL_POSITION_ONLY` -> `AVOID`);
+  `HIGH` risk in `financial`, `business`, `policy`, `portfolio_concentration`, or `liquidity`
+  blocks `BUY_CANDIDATE` and lowers `decision.confidence`.
+- Keep this analytical risk model separate from `references/risk_monitor.py`
+  (paper-trading execution position caps, stop-loss, and circuit breaker).
 
 ---
 

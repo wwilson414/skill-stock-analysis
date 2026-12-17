@@ -2902,7 +2902,19 @@ def _decision_gates(market: str, score: dict, combo, indicators: dict,
     return gates
 
 
-def _supporting_evidence(score: dict, combo, indicators: dict) -> list:
+def _valuation_analysis(valuation) -> dict | None:
+    """Extract the analysis dict from either {data, analysis} or a raw analysis."""
+    if not isinstance(valuation, dict):
+        return None
+    if isinstance(valuation.get("analysis"), dict):
+        return valuation["analysis"]
+    if "classification" in valuation:
+        return valuation
+    return None
+
+
+def _supporting_evidence(score: dict, combo, indicators: dict,
+                         valuation: dict = None) -> list:
     ctx = indicators.get("context") or {}
     ma = indicators.get("ma") or {}
     macd = indicators.get("macd") or {}
@@ -2929,10 +2941,20 @@ def _supporting_evidence(score: dict, combo, indicators: dict) -> list:
                    f"60d {_fmt_pct(rs['rs_60d'])}")
     if ctx.get("dist_ma60_pct") is not None:
         out.append(f"distance from MA60 {_fmt_pct(ctx['dist_ma60_pct'])}")
+    va = _valuation_analysis(valuation)
+    if va:
+        cls = va.get("classification")
+        if cls in ("LOW", "REASONABLE"):
+            detail = ", ".join((va.get("evidence") or [])[:2])
+            out.append(f"valuation {cls}" + (f" ({detail})" if detail else ""))
+        mos = va.get("margin_of_safety_pct")
+        if mos is not None and mos > 0:
+            out.append(f"valuation margin of safety {_fmt_pct(mos)}")
     return out
 
 
-def _opposing_evidence(score: dict, combo, indicators: dict, gates: list) -> list:
+def _opposing_evidence(score: dict, combo, indicators: dict, gates: list,
+                       valuation: dict = None) -> list:
     ctx = indicators.get("context") or {}
     rs = indicators.get("relative_strength") or {}
     risk = indicators.get("risk") or {}
@@ -2945,11 +2967,22 @@ def _opposing_evidence(score: dict, combo, indicators: dict, gates: list) -> lis
         out.append(f"annualized volatility {risk['ann_vol_pct']}%")
     if (score or {}).get("total") is not None and score["total"] < 45:
         out.append(f"weak composite score {score['total']}/100")
+    va = _valuation_analysis(valuation)
+    if va:
+        cls = va.get("classification")
+        if cls in ("SLIGHTLY_EXPENSIVE", "EXPENSIVE", "EXTREME"):
+            detail = ", ".join((va.get("evidence") or [])[:2])
+            out.append(f"valuation {cls}" + (f" ({detail})" if detail else ""))
+        for mk, reason in (va.get("abnormal_metrics") or {}).items():
+            out.append(f"abnormal valuation {mk.upper()} ({reason})")
+        for w in (va.get("comparability") or {}).get("warnings") or []:
+            if w not in out:
+                out.append(w)
     return out
 
 
 def _key_risks(market: str, indicators: dict, market_rules_obj: dict,
-               data_quality: dict) -> list:
+               data_quality: dict, valuation: dict = None) -> list:
     """Structured risk notes: {category, severity, evidence, impact, monitoring_indicator}.
 
     Categories follow the requirement's risk taxonomy; severity is derived from
@@ -3004,6 +3037,37 @@ def _key_risks(market: str, indicators: dict, market_rules_obj: dict,
             f"prices and valuation are stated in {market_rules_obj['currency']}",
             "FX rate vs your base currency",
             "base-currency return differs from local return")
+    va = _valuation_analysis(valuation)
+    if va:
+        cls = va.get("classification")
+        if cls == "EXTREME":
+            add("valuation", "critical",
+                "valuation classification is EXTREME: "
+                + ("; ".join((va.get("evidence") or [])[:2]) or "multiples stretched"),
+                "PE/PB/EV-EBITDA vs historical and peer bands",
+                "high multiple-compression downside risk")
+        elif cls == "EXPENSIVE":
+            add("valuation", "high",
+                "valuation classification is EXPENSIVE: "
+                + ("; ".join((va.get("evidence") or [])[:2]) or "multiples elevated"),
+                "PE/PB/EV-EBITDA and margin of safety",
+                "limited margin of safety; vulnerable to earnings misses")
+        elif cls == "SLIGHTLY_EXPENSIVE":
+            add("valuation", "medium",
+                "valuation classification is SLIGHTLY_EXPENSIVE",
+                "multiples vs growth and peer median",
+                "returns rely more heavily on continued growth delivery")
+        elif cls == "INSUFFICIENT_DATA":
+            add("valuation", "medium",
+                "valuation classification is INSUFFICIENT_DATA",
+                "re-fetch valuation multiples (PE/PB/PS/EV-EBITDA)",
+                "entry price reasonableness cannot be verified")
+        if va.get("abnormal_metrics"):
+            ab_text = ", ".join(f"{k}={v}" for k, v in va["abnormal_metrics"].items())
+            add("valuation", "medium",
+                f"abnormal valuation multiple(s): {ab_text}",
+                "quarterly earnings / book value / cash flow inflection",
+                "standard multiples cannot establish a valuation floor")
     if not out:
         add("technical", "low",
             "no elevated risk signal in the available technical data",
@@ -3012,7 +3076,8 @@ def _key_risks(market: str, indicators: dict, market_rules_obj: dict,
     return out
 
 
-def _suggested_action_range(state: str, risk: dict) -> dict:
+def _suggested_action_range(state: str, risk: dict, valuation: dict = None,
+                            horizon: str = None) -> dict:
     """Explicit, non-precise action band + script-provided price levels."""
     bands = {
         "BUY_CANDIDATE": "Consider a staged entry; scale in on strength, not all at once.",
@@ -3025,13 +3090,20 @@ def _suggested_action_range(state: str, risk: dict) -> dict:
         "REDUCE": "Trim existing exposure toward the target weight.",
         "SELL_OR_EXIT": "Exit existing exposure; no technical case to hold.",
     }
-    return {
+    out = {
         "action_band": bands.get(state, "No action guidance available."),
         "price_levels_source": "indicators.risk (script output — do not fabricate)",
         "stop_suggested": risk.get("stop_suggested"),
         "target_suggested": risk.get("target_suggested"),
         "rr_ratio": risk.get("rr_ratio"),
     }
+    va = _valuation_analysis(valuation)
+    if va and va.get("valuation_range") is not None:
+        out["valuation_range"] = va["valuation_range"]
+        out["margin_of_safety_pct"] = va.get("margin_of_safety_pct")
+        if horizon and "long" in str(horizon).lower():
+            out["preferred_guidance"] = "valuation_range"
+    return out
 
 
 def _re_evaluation_triggers(state: str, indicators: dict) -> list:
@@ -3077,8 +3149,97 @@ def _fundamentals_gate(fundamentals, horizon: str) -> str | None:
     return None
 
 
+def _valuation_gate(valuation, horizon: str) -> str | None:
+    """N-05 acceptance: valuation classification can block BUY_CANDIDATE.
+
+    - EXTREME valuation blocks fresh BUY_CANDIDATE in any horizon.
+    - Long-term BUY_CANDIDATE is also blocked when valuation is EXPENSIVE or
+      INSUFFICIENT_DATA (when a valuation object is supplied).
+    """
+    va = _valuation_analysis(valuation)
+    if not va:
+        return None
+    cls = va.get("classification")
+    long_term = bool(horizon) and "long" in str(horizon).lower()
+    if cls == "EXTREME":
+        return "valuation: EXTREME — valuation stretched, blocks BUY_CANDIDATE"
+    if long_term:
+        if cls == "INSUFFICIENT_DATA":
+            return ("valuation: INSUFFICIENT_DATA — a long-term BUY_CANDIDATE "
+                    "requires valuation evidence")
+        if cls == "EXPENSIVE":
+            return ("valuation: EXPENSIVE — long-term BUY_CANDIDATE blocked "
+                    "without margin of safety")
+    return None
+
+
+def _compute_risk_analysis(market: str, code: str = None, indicators: dict = None,
+                           score: dict = None, combo=None,
+                           data_quality: dict = None,
+                           market_rules_obj: dict = None,
+                           fundamentals: dict = None, valuation: dict = None,
+                           realtime: dict = None, news_summary: dict = None,
+                           portfolio: dict = None, policy_context: dict = None,
+                           currency: str = None, horizon: str = None):
+    """N-06: run the 9-category stock analysis risk classifier (non-fatal)."""
+    try:
+        try:
+            from risk_analysis import analyze_risk as _ar
+        except ImportError:
+            if not _ensure_reference_modules():
+                return None
+            from risk_analysis import analyze_risk as _ar
+        return _ar(
+            market=market,
+            code=code,
+            indicators=indicators,
+            score=score,
+            combo=combo,
+            data_quality=data_quality,
+            market_rules_obj=market_rules_obj,
+            fundamentals=fundamentals,
+            valuation=valuation,
+            realtime=realtime,
+            news_summary=news_summary,
+            portfolio=portfolio,
+            policy_context=policy_context,
+            currency=currency,
+            horizon=horizon,
+        )
+    except Exception as e:
+        _log(f"[{code or market}] risk_analysis skipped: {e}")
+        return None
+
+
+def _risk_gates(risk_analysis: dict, horizon: str) -> tuple:
+    """Return (gates_list, critical_fired, high_blocking_count) from N-06 risk_analysis."""
+    if not isinstance(risk_analysis, dict):
+        return [], False, 0
+    cats = risk_analysis.get("categories") or {}
+    gates = []
+    critical_cats = [
+        c for c, flag in cats.items()
+        if isinstance(flag, dict) and flag.get("severity") == "CRITICAL"
+    ]
+    for c in critical_cats:
+        ev = cats[c].get("evidence") or "critical risk"
+        gates.append(f"risk: {c}=CRITICAL ({ev}) — blocks entry")
+
+    high_blocking_cats = [
+        c for c in ("financial", "business", "policy", "portfolio_concentration", "liquidity")
+        if isinstance(cats.get(c), dict) and cats[c].get("severity") == "HIGH"
+    ]
+    for c in high_blocking_cats:
+        ev = cats[c].get("evidence") or "high risk"
+        gates.append(f"risk: {c}=HIGH ({ev}) — blocks BUY_CANDIDATE")
+
+    return gates, bool(critical_cats), len(high_blocking_cats)
+
+
 def _decision_confidence(state: str, data_quality: dict, score: dict, combo,
-                         fundamentals: dict = None) -> str:
+                         fundamentals: dict = None,
+                         valuation: dict = None,
+                         risk_analysis: dict = None) -> str:
     """Confidence in *the decision*, lowered by weak data and mixed signals."""
     if data_quality.get("level") == "insufficient":
         return "insufficient_data"
@@ -3098,6 +3259,22 @@ def _decision_confidence(state: str, data_quality: dict, score: dict, combo,
         "confidence_impact")
     if fund_impact in ("moderate", "major"):
         rank -= 1                        # no/weak fundamental evidence
+    va = _valuation_analysis(valuation)
+    if va and (va.get("confidence_impact") in ("moderate", "major")
+               or va.get("classification") == "INSUFFICIENT_DATA"):
+        rank -= 1                        # missing/abnormal/mismatched valuation
+    if isinstance(risk_analysis, dict):
+        cats = risk_analysis.get("categories") or {}
+        high_blocking = sum(
+            1 for c in ("financial", "business", "policy", "portfolio_concentration", "liquidity")
+            if isinstance(cats.get(c), dict) and cats[c].get("severity") == "HIGH"
+        )
+        all_high = sum(
+            1 for f in cats.values()
+            if isinstance(f, dict) and f.get("severity") == "HIGH"
+        )
+        if risk_analysis.get("overall_risk_level") == "CRITICAL" or high_blocking >= 1 or all_high >= 2:
+            rank -= 1
     return {3: "high", 2: "medium", 1: "low"}.get(max(1, rank), "low")
 
 
@@ -3120,18 +3297,40 @@ def _position_cap(weight, max_positions: int = DEFAULT_MAX_POSITIONS):
 
 def build_decision(market: str, score: dict, combo, indicators: dict,
                    data_quality: dict, market_rules_obj: dict = None,
-                   horizon: str = None, fundamentals: dict = None) -> dict:
+                   horizon: str = None, fundamentals: dict = None,
+                   valuation: dict = None, portfolio: dict = None,
+                   risk_analysis: dict = None, news_summary: dict = None,
+                   policy_context: dict = None, code: str = None,
+                   realtime: dict = None) -> dict:
     """Map technical evidence to a decision-support state (N-02).
 
     Only demotes: a buy-grade setup needs the score, the combo signal *and*
     clear hard gates. Every state carries supporting/opposing evidence, key
-    risks, a re-evaluation trigger list and the fixed disclaimer. N-04:
-    when *fundamentals* is supplied its quality grades affect confidence;
-    a long-term horizon with no fundamental evidence can never reach
-    BUY_CANDIDATE.
+    risks, a re-evaluation trigger list and the fixed disclaimer. N-04/N-05/N-06:
+    when *fundamentals*, *valuation*, or *risk_analysis* are supplied (or
+    computed), their grades/classification/risk severity affect confidence and
+    can block BUY_CANDIDATE.
     """
     market_rules_obj = market_rules_obj or market_rules(market)
     horizon = horizon or DEFAULT_TECHNICAL_HORIZON
+    if risk_analysis is None:
+        risk_analysis = _compute_risk_analysis(
+            market=market,
+            code=code,
+            indicators=indicators,
+            score=score,
+            combo=combo,
+            data_quality=data_quality,
+            market_rules_obj=market_rules_obj,
+            fundamentals=fundamentals,
+            valuation=valuation,
+            realtime=realtime,
+            news_summary=news_summary,
+            portfolio=portfolio,
+            policy_context=policy_context,
+            currency=market_rules_obj.get("currency"),
+            horizon=horizon,
+        )
     ctx = indicators.get("context") or {}
     ma = indicators.get("ma") or {}
     risk = indicators.get("risk") or {}
@@ -3184,24 +3383,59 @@ def build_decision(market: str, score: dict, combo, indicators: dict,
     # N-04: long-term BUY_CANDIDATE needs fundamental evidence — demote only
     # the candidate state; every other state already errs conservative.
     fund_gate = _fundamentals_gate(fundamentals, horizon)
-    if fund_gate and state == "BUY_CANDIDATE":
-        state = "WATCHLIST"
+    if fund_gate:
+        if fund_gate not in gates:
+            gates.append(fund_gate)
+        if state == "BUY_CANDIDATE":
+            state = "WATCHLIST"
+
+    # N-05: valuation classification can block BUY_CANDIDATE (EXTREME in any
+    # horizon; EXPENSIVE or INSUFFICIENT_DATA in long-term mode).
+    val_gate = _valuation_gate(valuation, horizon)
+    if val_gate:
+        if val_gate not in gates:
+            gates.append(val_gate)
+        if state == "BUY_CANDIDATE":
+            va = _valuation_analysis(valuation)
+            long_term = bool(horizon) and "long" in str(horizon).lower()
+            state = ("AVOID" if long_term and va and va.get("classification") == "EXTREME"
+                     else "WATCHLIST")
+
+    # N-06: analytical risk classification gates (CRITICAL blocks entry;
+    # HIGH in financial/business/policy/concentration/liquidity blocks BUY_CANDIDATE).
+    if isinstance(risk_analysis, dict):
+        if risk_analysis.get("overall_risk_level") == "INSUFFICIENT_DATA":
+            state = "RECHECK_REQUIRED"
+            gates.append("risk: INSUFFICIENT_DATA — cannot assess risk without evidence")
+        else:
+            rgates, crit_fired, high_cnt = _risk_gates(risk_analysis, horizon)
+            for rg in rgates:
+                if rg not in gates:
+                    gates.append(rg)
+            if crit_fired:
+                if state in ("BUY_CANDIDATE", "SMALL_POSITION_ONLY"):
+                    state = "AVOID"
+            elif high_cnt > 0:
+                long_term = bool(horizon) and "long" in str(horizon).lower()
+                if state == "BUY_CANDIDATE":
+                    state = "AVOID" if (long_term and high_cnt >= 2) else "WATCHLIST"
 
     if state not in DECISION_STATES:  # defensive: never emit an unknown state
         state = "RECHECK_REQUIRED"
 
     return _decision_payload(market, state, horizon, score, combo, indicators,
                              data_quality, market_rules_obj, gates,
-                             fundamentals)
+                             fundamentals, valuation, risk_analysis)
 
 
 def _decision_payload(market, state, horizon, score, combo, indicators,
                       data_quality, market_rules_obj, gates,
-                      fundamentals=None) -> dict:
+                      fundamentals=None, valuation=None,
+                      risk_analysis=None) -> dict:
     """Assemble the decision object (kept separate for readability)."""
     risk = indicators.get("risk") or {}
     confidence = _decision_confidence(state, data_quality, score, combo,
-                                      fundamentals)
+                                      fundamentals, valuation, risk_analysis)
     warning = None
     if data_quality.get("confidence_impact") in ("moderate", "major"):
         warning = ("data quality " + data_quality["level"] + ": "
@@ -3212,6 +3446,41 @@ def _decision_payload(market, state, horizon, score, combo, indicators,
         warning = (warning + "; " if warning else "")
         warning += ("fundamentals unavailable: long-term conclusions are not "
                     "supported")
+    va = _valuation_analysis(valuation)
+    if va:
+        if va.get("classification") == "INSUFFICIENT_DATA" \
+                or va.get("confidence_impact") == "major":
+            warning = (warning + "; " if warning else "")
+            warning += ("valuation unavailable (INSUFFICIENT_DATA): valuation "
+                        "conclusions are not supported")
+        elif va.get("confidence_impact") == "moderate" and va.get("warnings"):
+            warning = (warning + "; " if warning else "")
+            warning += "valuation caveat: " + "; ".join(va["warnings"][:2])
+    if isinstance(risk_analysis, dict) and risk_analysis.get("overall_risk_level") in ("CRITICAL", "INSUFFICIENT_DATA"):
+        rnote = risk_analysis.get("decision_gate") or "risk assessment insufficient data"
+        warning = (warning + "; " if warning else "") + rnote
+
+    key_risks = None
+    if isinstance(risk_analysis, dict):
+        try:
+            from risk_analysis import to_decision_key_risks
+            key_risks = to_decision_key_risks(risk_analysis, valuation=valuation)
+        except Exception:
+            key_risks = None
+    if key_risks is None:
+        key_risks = _key_risks(market, indicators, market_rules_obj, data_quality, valuation)
+
+    risk_summary = None
+    if isinstance(risk_analysis, dict):
+        risk_summary = {
+            "overall_risk_level": risk_analysis.get("overall_risk_level"),
+            "max_severity": risk_analysis.get("max_severity"),
+            "weighted_score": risk_analysis.get("weighted_score"),
+            "confidence_impact": risk_analysis.get("confidence_impact"),
+            "insufficient_categories": list(risk_analysis.get("insufficient_categories") or []),
+            "data_warnings": list(risk_analysis.get("data_warnings") or []),
+            "categories": risk_analysis.get("categories") or {},
+        }
 
     position_size = None
     if state in ("BUY_CANDIDATE", "SMALL_POSITION_ONLY"):
@@ -3231,11 +3500,12 @@ def _decision_payload(market, state, horizon, score, combo, indicators,
         "horizon": horizon,
         "intent": "technical",
         "confidence": confidence,
-        "supporting_evidence": _supporting_evidence(score, combo, indicators),
-        "opposing_evidence": _opposing_evidence(score, combo, indicators, gates),
-        "key_risks": _key_risks(market, indicators, market_rules_obj, data_quality),
+        "supporting_evidence": _supporting_evidence(score, combo, indicators, valuation),
+        "opposing_evidence": _opposing_evidence(score, combo, indicators, gates, valuation),
+        "key_risks": key_risks,
+        "risk_analysis": risk_summary,
         "hard_gates": gates,
-        "suggested_action_range": _suggested_action_range(state, risk),
+        "suggested_action_range": _suggested_action_range(state, risk, valuation, horizon),
         "position_size_suggestion": position_size,
         "re_evaluation_triggers": _re_evaluation_triggers(state, indicators),
         "data_quality_warning": warning,
@@ -3504,7 +3774,9 @@ def _unified_realtime_name(name, code, display, market):
 
 
 def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
-                  fetch_fundamentals: bool = False) -> dict:
+                  fetch_fundamentals: bool = False,
+                  fetch_valuation: bool = False,
+                  portfolio: dict = None) -> dict:
     """Full analysis pipeline for a single stock."""
     market, normalized, display = classify_stock(code)
 
@@ -3662,6 +3934,29 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
             _log(f"[{code}] fundamentals skipped: {e}")
             fundamentals = None
 
+    # N-05: full valuation workflow — always analyzes available local realtime +
+    # fundamental metrics with zero extra network calls; fetch_valuation=True
+    # additionally queries remote enrichment (EV/EBITDA, PS, PCF, historical).
+    valuation = None
+    try:
+        try:
+            from valuation import fetch_valuation as _fv, \
+                analyze_valuation as _av
+        except ImportError:
+            if not _ensure_reference_modules():
+                raise
+            from valuation import fetch_valuation as _fv, \
+                analyze_valuation as _av
+        vdata = _fv(market, normalized, realtime=raw.get("realtime", {}),
+                    fundamentals=fundamentals,
+                    as_of=valid_bars[-1].get("date"),
+                    fetch_extra=fetch_valuation)
+        valuation = {"data": vdata,
+                     "analysis": _av(vdata, fundamentals=fundamentals) if vdata else None}
+    except Exception as e:
+        _log(f"[{code}] valuation skipped: {e}")
+        valuation = None
+
     result = {
         "code": display,
         "market": market,
@@ -3687,6 +3982,7 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
         "trend_score": score,
         "combo": combo,
         "fundamentals": fundamentals,
+        "valuation": valuation,
         "recent_bars": valid_bars[-10:],  # same sequence as indicators input, dates strictly aligned
         "as_of": valid_bars[-1].get("date"),  # Indicator calculation cutoff date
         "adjustment": raw.get("adjustment", "unknown"),
@@ -3700,10 +3996,32 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
     decision_view = dict(result["indicators"])
     decision_view["events"] = result["events"]
     decision_view["risk"] = risk
+    risk_report = _compute_risk_analysis(
+        market=market,
+        code=display,
+        indicators=decision_view,
+        score=score,
+        combo=combo,
+        data_quality=result["data_quality"],
+        market_rules_obj=result["market_rules"],
+        fundamentals=fundamentals,
+        valuation=valuation,
+        realtime=result["realtime"],
+        news_summary=news_summary,
+        portfolio=portfolio,
+        currency=result["currency"],
+    )
+    result["risk_analysis"] = risk_report
     result["decision"] = build_decision(
         market, score, combo, decision_view, result["data_quality"],
         market_rules_obj=result["market_rules"],
-        fundamentals=fundamentals)
+        fundamentals=fundamentals,
+        valuation=valuation,
+        portfolio=portfolio,
+        risk_analysis=risk_report,
+        news_summary=news_summary,
+        code=display,
+        realtime=result["realtime"])
     if news:
         result["news"] = news
     if news_summary is not None:
@@ -4367,6 +4685,7 @@ def main():
     parser.add_argument("--days", type=int, default=120, help="History trading days")
     parser.add_argument("--news", action="store_true", help="Also search news (A-share via akshare/East Money free; HK/US needs TAVILY_API_KEY or SERPAPI_KEY)")
     parser.add_argument("--fundamentals", action="store_true", help="Also fetch fundamentals (annual report metrics + 5-dimension quality grades; adds network calls)")
+    parser.add_argument("--valuation", action="store_true", help="Enrich valuation metrics remotely (EV/EBITDA, PS, PCF, dividend yield, historical series; adds network calls)")
     parser.add_argument("--backtest", action="store_true", help="Run backtest calibration (walks through historical data, generates signals, tracks forward returns)")
     parser.add_argument("--backtest-days", type=int, default=252, help="Backtest lookback window in trading days (default 252)")
     parser.add_argument("--forward-days", type=str, default="5,10,20", help="Forward return horizons in trading days (comma-separated)")
@@ -4459,7 +4778,8 @@ def main():
     for code in codes:
         try:
             result = analyze_stock(code, args.days, fetch_news=args.news,
-                                   fetch_fundamentals=args.fundamentals)
+                                   fetch_fundamentals=args.fundamentals,
+                                   fetch_valuation=args.valuation)
             results.append(result)
         except Exception as e:
             errors.append(error_payload(code, e))

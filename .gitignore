@@ -3,10 +3,11 @@ __pycache__/
 *.pyc
 *.pyo
 /.pytest_cache/
-
+/.venv/
 # Local secrets / env
 .env
 *.local
+.vscode
 
 # Local data cache — do NOT commit (per-stock OHLCV re-fetchable in <2 min)
 references/.p0_cache/

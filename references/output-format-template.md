@@ -79,6 +79,30 @@ For each stock, output one card separated by `---`:
 > forbidden. Never fill missing metrics from memory: gaps are listed in
 > `fundamentals.data.missing` with reasons.
 
+**Valuation Analysis (N-05, from `valuation`)**
+- Classification: {valuation_classification} (confidence impact: {valuation_confidence_impact}) | Period: {valuation_period_type} | Currency: {valuation_currency}
+- Multiples: P/E {pe_ratio} | P/B {pb_ratio} | P/S {ps_ratio} | P/CF {pcf_ratio} | EV/EBITDA {ev_ebitda} | Dividend Yield {dividend_yield_pct}
+- Relative / Growth: Historical Percentile {hist_percentile} | Peer {peer_comparison} | Market {market_comparison} | PEG {peg_ratio}
+- Valuation Range: {valuation_range} | Margin of Safety: {margin_of_safety_pct}
+
+> `valuation_classification` must be one of `LOW`, `REASONABLE`, `SLIGHTLY_EXPENSIVE`,
+> `EXPENSIVE`, `EXTREME`, `INSUFFICIENT_DATA` (`valuation.analysis.classification`).
+> For long-term analysis, prefer `valuation.analysis.valuation_range` over a single precise
+> target price. Never treat abnormal negative/zero PE or PB as cheap; surface any
+> `abnormal_metrics` or `comparability.warnings` verbatim.
+
+**Risk Analysis (N-06, from `risk_analysis`)**
+- Overall Risk Level: {overall_risk_level} (confidence impact: {risk_confidence_impact}) | Weighted Score: {risk_weighted_score}
+- Category Breakdown (`financial`, `business`, `valuation`, `technical`, `market`, `liquidity`, `policy`, `currency`, `portfolio_concentration`):
+  {risk_flags}
+- Unassessed / Data Warnings: {risk_data_warnings}
+
+> Each risk flag must come from `risk_analysis.categories.<category>` with `severity` strictly
+> in `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, or `INSUFFICIENT_DATA`, along with `evidence`,
+> `impact`, and `monitoring_indicator`. Never invent risk facts when evidence is missing:
+> unassessed categories stay `INSUFFICIENT_DATA`. Separate this analytical risk taxonomy from
+> paper-trading execution controls (`risk_monitor.py`).
+
 **Technical Analysis**
 - Phase/Position: {phase_en} | 120-day range position {range_pos_pct}% | Distance from MA60 {dist_ma60_pct:+.2f}% | 20-day change {chg_20d_pct:+.2f}%
 - Relative Strength: vs {bench_en} 20D RS {rs_20d:+.2f}% | 60D RS {rs_60d:+.2f}%

@@ -51,3 +51,28 @@ def test_template_exposes_decision_evidence_and_disclaimer():
                         "{re_evaluation_triggers}"):
         assert placeholder in TEMPLATE, f"{placeholder} missing from template"
     assert sdf.DECISION_DISCLAIMER in TEMPLATE
+
+
+def test_template_exposes_valuation_contract():
+    import valuation as val
+    for placeholder in ("{valuation_classification}",
+                        "{valuation_confidence_impact}",
+                        "{valuation_range}",
+                        "{margin_of_safety_pct}",
+                        "{ev_ebitda}", "{peg_ratio}"):
+        assert placeholder in TEMPLATE, f"{placeholder} missing from template"
+    for cls in val.VALUATION_CLASSES:
+        assert cls in TEMPLATE, f"valuation class {cls} missing from template"
+
+
+def test_template_exposes_risk_analysis_contract():
+    import risk_analysis as ra
+    for placeholder in ("{overall_risk_level}",
+                        "{risk_confidence_impact}",
+                        "{risk_flags}",
+                        "{risk_data_warnings}"):
+        assert placeholder in TEMPLATE, f"{placeholder} missing from template"
+    for cat in ra.RISK_CATEGORIES:
+        assert cat in TEMPLATE, f"risk category {cat} missing from template"
+    for sev in ra.RISK_SEVERITIES:
+        assert sev in TEMPLATE, f"risk severity {sev} missing from template"
