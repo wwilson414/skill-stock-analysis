@@ -159,6 +159,16 @@ For each stock, output one card separated by `---`:
 > snapshots (`store.py` `portfolio` table). Surface any `missing_warnings` (missing industry,
 > FX rate, or cost price) verbatim.
 
+**Investment Thesis Review (N-08, only when `thesis_review` is non-null)**
+- Status: {thesis_status} (previous: {thesis_previous_status}) | Recommended Action: {thesis_recommended_action}
+- Core Thesis: {thesis_core} | Buy Price: {thesis_buy_price} | Unrealized P&L: {thesis_pnl_pct}
+- Breached Exit Conditions: {thesis_breached_exits} | Next Review: {thesis_next_review_date}
+
+> `thesis_status` must be strictly one of `THESIS_VALID`, `THESIS_WEAKENED`, `THESIS_BROKEN`,
+> or `INSUFFICIENT_DATA` (`thesis_review.status`). Never classify a thesis as `THESIS_VALID`
+> when fundamental evidence is absent or exit conditions cannot be verified. Preserve
+> `status_history` timestamps and evidence.
+
 **News Summary**
 Sentiment: {sentiment_label_en} (score {sentiment_score}, time-decay weighted) | Major Risk: {has_major_risk_en} | Event Types: {event_types_en}
 

@@ -3836,11 +3836,57 @@ def _compute_portfolio_fit(stock_result: dict, user_portfolio_or_raw: dict,
         return None
 
 
+def _compute_thesis_review(stock_result: dict, thesis: dict = None,
+                           thesis_db: str = None):
+    """N-08: review an investment thesis against current analysis evidence (non-fatal)."""
+    if thesis is None and not thesis_db:
+        return None
+    try:
+        try:
+            from investment_thesis import review_thesis as _rt, normalize_thesis as _nt
+            from store import Store as _Store
+        except ImportError:
+            if not _ensure_reference_modules():
+                return None
+            from investment_thesis import review_thesis as _rt, normalize_thesis as _nt
+            from store import Store as _Store
+
+        code = str(stock_result.get("code") or "").strip()
+        canon = _Store._canonical_thesis_key(code)
+
+        if thesis_db:
+            with _Store(thesis_db) as st:
+                target = None
+                if isinstance(thesis, dict) and thesis:
+                    cand = _nt(thesis)
+                    if cand["ticker"] == canon:
+                        target = st.save_thesis(cand)
+                if target is None:
+                    target = st.get_thesis(code) or st.get_thesis(canon)
+                if target is None:
+                    return None
+                return _rt(target, stock_result=stock_result, store=st)
+
+        if isinstance(thesis, dict) and thesis:
+            t_in = dict(thesis)
+            t_in.setdefault("ticker", code)
+            cand = _nt(t_in)
+            if cand["ticker"] != canon:
+                return None
+            return _rt(cand, stock_result=stock_result)
+        return None
+    except Exception as e:
+        _log(f"[{stock_result.get('code', '?')}] thesis_review skipped: {e}")
+        return None
+
+
 def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
                   fetch_fundamentals: bool = False,
                   fetch_valuation: bool = False,
                   portfolio: dict = None,
-                  fx_rates: dict = None) -> dict:
+                  fx_rates: dict = None,
+                  thesis: dict = None,
+                  thesis_db: str = None) -> dict:
     """Full analysis pipeline for a single stock."""
     market, normalized, display = classify_stock(code)
 
@@ -4111,6 +4157,8 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
         result["news"] = news
     if news_summary is not None:
         result["news_summary"] = news_summary
+    result["thesis_review"] = _compute_thesis_review(
+        result, thesis=thesis, thesis_db=thesis_db)
     return result
 
 
@@ -4785,6 +4833,8 @@ def main():
     parser.add_argument("--valuation", action="store_true", help="Enrich valuation metrics remotely (EV/EBITDA, PS, PCF, dividend yield, historical series; adds network calls)")
     parser.add_argument("--portfolio", type=str, default=None, help="User portfolio holdings JSON string or path to JSON file (N-07)")
     parser.add_argument("--fx-rates", type=str, default=None, help="Explicit FX rates JSON string or file path for cross-currency portfolio conversion (e.g. '{\"USD->CNY\":7.2}')")
+    parser.add_argument("--thesis", type=str, default=None, help="Investment thesis JSON string or file path to review against current evidence (N-08)")
+    parser.add_argument("--thesis-db", type=str, default=None, help="SQLite DB path storing investment theses for lookup and review persistence (N-08)")
     parser.add_argument("--backtest", action="store_true", help="Run backtest calibration (walks through historical data, generates signals, tracks forward returns)")
     parser.add_argument("--backtest-days", type=int, default=252, help="Backtest lookback window in trading days (default 252)")
     parser.add_argument("--forward-days", type=str, default="5,10,20", help="Forward return horizons in trading days (comma-separated)")
@@ -4876,6 +4926,7 @@ def main():
 
     portfolio_obj = _load_json_arg(args.portfolio, "portfolio") if args.portfolio else None
     fx_rates_obj = _load_json_arg(args.fx_rates, "fx-rates") if args.fx_rates else None
+    thesis_obj = _load_json_arg(args.thesis, "thesis") if args.thesis else None
 
     for code in codes:
         try:
@@ -4883,7 +4934,9 @@ def main():
                                    fetch_fundamentals=args.fundamentals,
                                    fetch_valuation=args.valuation,
                                    portfolio=portfolio_obj,
-                                   fx_rates=fx_rates_obj)
+                                   fx_rates=fx_rates_obj,
+                                   thesis=thesis_obj,
+                                   thesis_db=args.thesis_db)
             results.append(result)
         except Exception as e:
             errors.append(error_payload(code, e))

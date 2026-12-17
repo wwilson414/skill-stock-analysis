@@ -24,6 +24,7 @@ Usage
 """
 
 import argparse
+import json
 import os
 import sqlite3
 import tempfile
@@ -69,6 +70,34 @@ CREATE TABLE IF NOT EXISTS portfolio (
     total_value  REAL,
     daily_return REAL
 );
+
+CREATE TABLE IF NOT EXISTS investment_theses (
+    ticker                  TEXT PRIMARY KEY,
+    raw_ticker              TEXT,
+    market                  TEXT,
+    company_name            TEXT,
+    buy_date                TEXT,
+    buy_price               REAL,
+    position_size           REAL,
+    currency                TEXT,
+    buy_reason              TEXT,
+    core_thesis             TEXT,
+    expected_holding_period TEXT,
+    expected_return_drivers TEXT,
+    main_risks              TEXT,
+    exit_conditions         TEXT,
+    follow_up_indicators    TEXT,
+    review_schedule         TEXT,
+    next_review_date        TEXT,
+    review_notes            TEXT,
+    status                  TEXT DEFAULT 'INSUFFICIENT_DATA',
+    status_history          TEXT,
+    last_reviewed_at        TEXT,
+    created_at              TEXT DEFAULT (datetime('now')),
+    updated_at              TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_theses_status ON investment_theses(status);
+CREATE INDEX IF NOT EXISTS idx_theses_next_review ON investment_theses(next_review_date);
 """
 
 _SIGNAL_COLS = ("date", "code", "market", "phase", "mom", "mr_score",
@@ -206,6 +235,117 @@ class Store:
     def get_portfolio_series(self) -> list:
         return [dict(r) for r in self.conn.execute(
             "SELECT * FROM portfolio ORDER BY date")]
+
+    # -- investment theses (N-08) -------------------------------------------
+    _THESIS_JSON_FIELDS = (
+        "expected_return_drivers",
+        "main_risks",
+        "exit_conditions",
+        "follow_up_indicators",
+        "status_history",
+    )
+
+    @classmethod
+    def _decode_thesis_row(cls, row) -> dict:
+        d = dict(row)
+        for field in cls._THESIS_JSON_FIELDS:
+            raw = d.get(field)
+            if isinstance(raw, str):
+                try:
+                    d[field] = json.loads(raw)
+                except Exception:
+                    d[field] = []
+            elif raw is None:
+                d[field] = []
+        return d
+
+    @staticmethod
+    def _canonical_thesis_key(ticker: str) -> str:
+        s = str(ticker or "").strip().upper()
+        if s.endswith(".HK") and s[:-3].isdigit():
+            return s[:-3].zfill(5)
+        if s.startswith("HK") and s[2:].isdigit():
+            return s[2:].zfill(5)
+        if "." in s:
+            base, suf = s.rsplit(".", 1)
+            if suf in ("SH", "SZ", "SS", "BJ") and base.isdigit():
+                return base
+        if s[:2] in ("SH", "SZ", "BJ") and s[2:].isdigit():
+            return s[2:]
+        return s
+
+    def save_thesis(self, thesis: dict) -> dict:
+        """Idempotent upsert on `ticker`: preserves `created_at` and merges `status_history`."""
+        t = dict(thesis or {})
+        raw_tkr = str(t.get("raw_ticker") or t.get("ticker") or "").strip()
+        ticker = self._canonical_thesis_key(t.get("ticker") or raw_tkr)
+        if not ticker:
+            raise ValueError("thesis requires a non-empty 'ticker'")
+
+        existing = self.get_thesis(ticker)
+        history = list(t.get("status_history") or [])
+        if existing and existing.get("status_history") and not history:
+            history = list(existing["status_history"])
+
+        notes = t.get("review_notes") if t.get("review_notes") is not None else t.get("notes")
+        payload = {
+            "ticker": ticker,
+            "raw_ticker": raw_tkr or ticker,
+            "market": t.get("market"),
+            "company_name": t.get("company_name"),
+            "buy_date": t.get("buy_date"),
+            "buy_price": t.get("buy_price"),
+            "position_size": t.get("position_size"),
+            "currency": t.get("currency"),
+            "buy_reason": t.get("buy_reason"),
+            "core_thesis": t.get("core_thesis"),
+            "expected_holding_period": t.get("expected_holding_period"),
+            "expected_return_drivers": json.dumps(list(t.get("expected_return_drivers") or []), ensure_ascii=False),
+            "main_risks": json.dumps(list(t.get("main_risks") or []), ensure_ascii=False),
+            "exit_conditions": json.dumps(list(t.get("exit_conditions") or []), ensure_ascii=False),
+            "follow_up_indicators": json.dumps(list(t.get("follow_up_indicators") or []), ensure_ascii=False),
+            "review_schedule": t.get("review_schedule"),
+            "next_review_date": t.get("next_review_date"),
+            "review_notes": notes,
+            "status": t.get("status") or "INSUFFICIENT_DATA",
+            "status_history": json.dumps(history, ensure_ascii=False),
+            "last_reviewed_at": t.get("last_reviewed_at"),
+        }
+        cols = list(payload.keys())
+        update_cols = [c for c in cols if c != "ticker"]
+        self.conn.execute(
+            f"INSERT INTO investment_theses ({', '.join(cols)}) "
+            f"VALUES ({', '.join('?' * len(cols))}) "
+            f"ON CONFLICT(ticker) DO UPDATE SET "
+            + ", ".join(f"{c} = excluded.{c}" for c in update_cols)
+            + ", updated_at = datetime('now')",
+            [payload[c] for c in cols],
+        )
+        self.conn.commit()
+        return self.get_thesis(ticker)
+
+    def get_thesis(self, ticker: str) -> dict | None:
+        key = self._canonical_thesis_key(ticker)
+        row = self.conn.execute(
+            "SELECT * FROM investment_theses WHERE ticker = ? OR raw_ticker = ?",
+            (key, str(ticker or "").strip()),
+        ).fetchone()
+        return self._decode_thesis_row(row) if row else None
+
+    def query_theses(self, market: str = None, status: str = None,
+                     due_on_or_before: str = None) -> list:
+        q, args = ["SELECT * FROM investment_theses WHERE 1=1"], []
+        if market:
+            q.append(" AND market = ?")
+            args.append(market)
+        if status:
+            q.append(" AND status = ?")
+            args.append(status)
+        if due_on_or_before:
+            q.append(" AND next_review_date IS NOT NULL AND next_review_date <= ?")
+            args.append(due_on_or_before)
+        q.append(" ORDER BY ticker")
+        return [self._decode_thesis_row(r) for r in self.conn.execute("".join(q), args)]
 
 
 def _demo(db_path: str):

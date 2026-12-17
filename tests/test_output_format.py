@@ -91,3 +91,19 @@ def test_template_exposes_portfolio_fit_contract():
     for act in pa.PORTFOLIO_ACTIONS:
         assert act in TEMPLATE, f"portfolio action {act} missing from template"
 
+
+def test_template_exposes_investment_thesis_contract():
+    import investment_thesis as it
+    for placeholder in ("{thesis_status}",
+                        "{thesis_previous_status}",
+                        "{thesis_core}",
+                        "{thesis_buy_price}",
+                        "{thesis_pnl_pct}",
+                        "{thesis_breached_exits}",
+                        "{thesis_next_review_date}",
+                        "{thesis_recommended_action}"):
+        assert placeholder in TEMPLATE, f"{placeholder} missing from template"
+    for st in it.THESIS_STATUSES:
+        assert st in TEMPLATE, f"thesis status {st} missing from template"
+
+

@@ -730,6 +730,17 @@ THESIS_BROKEN
 INSUFFICIENT_DATA
 ```
 
+Implementation (`references/investment_thesis.py`, N-08):
+
+- Persistence: stored in `investment_theses` table via `Store` (`references/store.py`)
+  with idempotent `save_thesis()` upsert, `get_thesis()`, `query_theses(due_on_or_before=...)`,
+  and timestamped `status_history` audit trail.
+- CLI: `stock_data_fetcher.py` accepts `--thesis <json_or_path>` and `--thesis-db <sqlite_path>`
+  (attaching `thesis_review` on each analyzed stock); `references/investment_thesis.py`
+  also exposes `--save` / `--get` / `--list` / `--due` / `--review` / `--demo`.
+- Missing fundamental evidence never classifies a thesis as `THESIS_VALID`
+  (returns `INSUFFICIENT_DATA`).
+
 ---
 
 # 17. Output Format
