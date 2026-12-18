@@ -34,6 +34,8 @@ historical valuation series, peer multiples, and market benchmark) into:
 from datetime import datetime
 import math
 
+from fundamentals import extract_yf_dividend_yield_pct
+
 VALUATION_CLASSES = (
     "LOW",
     "REASONABLE",
@@ -368,11 +370,9 @@ def _val_yfinance(market: str, code: str, env: dict) -> bool:
     filled |= _set_metric(env, "ev_ebitda", info.get("enterpriseToEbitda"),
                           "yfinance", period_type="ttm")
 
-    dy_raw = _safe_num(info.get("dividendYield"))
-    if dy_raw is not None:
-        # yfinance historically returns a fraction (0.025 -> 2.5%); match
-        # fundamentals.py convention.
-        filled |= _set_metric(env, "dividend_yield_pct", _pct(dy_raw),
+    dy_pct = extract_yf_dividend_yield_pct(info)
+    if dy_pct is not None:
+        filled |= _set_metric(env, "dividend_yield_pct", dy_pct,
                               "yfinance", period_type="ttm")
 
     ocf = _safe_num(info.get("operatingCashflow"))
@@ -396,10 +396,21 @@ def _val_yfinance(market: str, code: str, env: dict) -> bool:
 
 
 def _val_akshare_a(market: str, code: str, env: dict) -> bool:
-    """Enrich A-share valuation (+ historical PE/PB series) via akshare Legu."""
+    """Enrich A-share valuation (+ historical PE/PB series) via akshare."""
     if market != "cn_a":
         return False
     import akshare as ak
+    if hasattr(ak, "stock_a_indicator_lg"):
+        return _val_akshare_lg(ak, code, env)
+    if hasattr(ak, "stock_zh_valuation_baidu"):
+        return _val_akshare_baidu(ak, code, env)
+    raise AttributeError(
+        "akshare has neither stock_a_indicator_lg nor stock_zh_valuation_baidu"
+    )
+
+
+def _val_akshare_lg(ak, code: str, env: dict) -> bool:
+    """Legacy Legu indicator endpoint for older akshare versions."""
     df = ak.stock_a_indicator_lg(symbol=str(code))
     if df is None or df.empty:
         return False
@@ -441,6 +452,81 @@ def _val_akshare_a(market: str, code: str, env: dict) -> bool:
                          and "akshare" not in env["source"]
                          else (env["source"] or "akshare"))
     return filled
+
+
+def _fetch_baidu_series(ak, code: str, indicator: str, period: str = "近三年"):
+    """Fetch [(date_str, float_value), ...] from ak.stock_zh_valuation_baidu."""
+    df = ak.stock_zh_valuation_baidu(
+        symbol=str(code), indicator=indicator, period=period
+    )
+    if df is None or df.empty:
+        return []
+    date_col = "date" if "date" in df.columns else df.columns[0]
+    val_col = "value" if "value" in df.columns else df.columns[-1]
+    rows = []
+    for d, v in zip(df[date_col].tolist(), df[val_col].tolist()):
+        num = _safe_num(v)
+        if num is not None:
+            rows.append((str(d)[:10] if d is not None else None, num))
+    return rows
+
+
+def _val_akshare_baidu(ak, code: str, env: dict) -> bool:
+    """Enrich A-share spot multiples and 3Y historical series via Baidu Gushitong."""
+    errors = []
+    series_map = {}
+    queries = [("市盈率(TTM)", "近三年"), ("市净率", "近三年")]
+    if env["metrics"].get("pcf_ratio") is None:
+        queries.append(("市现率", "近一年"))
+
+    for indicator, period in queries:
+        try:
+            series_map[indicator] = _fetch_baidu_series(ak, code, indicator, period)
+        except Exception as e:
+            errors.append(e)
+            series_map[indicator] = []
+
+    pe_rows = series_map.get("市盈率(TTM)") or []
+    pb_rows = series_map.get("市净率") or []
+    pcf_rows = series_map.get("市现率") or []
+    if not (pe_rows or pb_rows or pcf_rows):
+        if errors:
+            raise errors[0]
+        return False
+
+    filled = False
+    if pe_rows:
+        last_date, last_pe = pe_rows[-1]
+        filled |= _set_metric(env, "pe_ttm", last_pe, "akshare", period_type="ttm")
+        filled |= _set_metric(env, "pe_ratio", last_pe, "akshare", period_type="ttm")
+        if last_date and not env.get("as_of"):
+            env["as_of"] = last_date
+    if pb_rows:
+        last_date, last_pb = pb_rows[-1]
+        filled |= _set_metric(env, "pb_ratio", last_pb, "akshare", period_type="spot")
+        if last_date and not env.get("as_of"):
+            env["as_of"] = last_date
+    if pcf_rows:
+        filled |= _set_metric(env, "pcf_ratio", pcf_rows[-1][1],
+                              "akshare", period_type="ttm")
+
+    pe_hist = [v for _, v in pe_rows]
+    pb_hist = [v for _, v in pb_rows]
+    if pe_hist or pb_hist:
+        env["historical"] = {
+            "pe_series": pe_hist,
+            "pb_series": pb_hist,
+            "period_type": "ttm",
+            "window_label": f"{max(len(pe_hist), len(pb_hist))}d_baidu",
+            "source": "akshare",
+        }
+
+    if filled or env.get("historical"):
+        env["missing"].pop("enrichment", None)
+        env["source"] = (f"{env['source']}+akshare" if env["source"]
+                         and "akshare" not in env["source"]
+                         else (env["source"] or "akshare"))
+    return bool(filled or env.get("historical"))
 
 
 _EXTRA_FETCHERS = {

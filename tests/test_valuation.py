@@ -396,6 +396,77 @@ def test_fetch_valuation_extra_yfinance_and_currency_guard(monkeypatch):
     assert "currency mismatch" in v["missing"]["pcf_ratio"]
 
 
+def test_yfinance_dividend_yield_already_percentage_not_multiplied_by_100(monkeypatch):
+    def _run_with(info_dict):
+        class FakeTicker:
+            info = info_dict
+
+        fake_yf = types.ModuleType("yfinance")
+        fake_yf.Ticker = lambda sym: FakeTicker()
+        monkeypatch.setitem(sys.modules, "yfinance", fake_yf)
+        return val.fetch_valuation("cn_a", "002032", realtime={}, fetch_extra=True)
+
+    v1 = _run_with({
+        "currency": "CNY", "currentPrice": 58.11, "trailingPE": 23.06,
+        "dividendYield": 4.7, "trailingAnnualDividendYield": 0.047,
+    })
+    assert v1["metrics"]["dividend_yield_pct"] == pytest.approx(4.7)
+
+    v2 = _run_with({
+        "currency": "CNY", "currentPrice": 58.11, "trailingPE": 23.06,
+        "dividendYield": 4.7,
+    })
+    assert v2["metrics"]["dividend_yield_pct"] == pytest.approx(4.7)
+
+
+def test_fetch_valuation_extra_akshare_baidu_fallback_when_lg_absent(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("yfinance blocked")
+
+    monkeypatch.setitem(val._EXTRA_FETCHERS, "yfinance", boom)
+    pe_df = pd.DataFrame({
+        "date": ["2025-01-02", "2025-01-03", "2025-01-06",
+                 "2025-01-07", "2025-01-08", "2025-01-09"],
+        "value": [14.0, 15.0, 16.0, 17.0, 18.0, 16.5],
+    })
+    pb_df = pd.DataFrame({
+        "date": ["2025-01-02", "2025-01-03", "2025-01-06",
+                 "2025-01-07", "2025-01-08", "2025-01-09"],
+        "value": [1.8, 1.9, 2.0, 2.1, 2.2, 2.0],
+    })
+    pcf_df = pd.DataFrame({
+        "date": ["2025-01-08", "2025-01-09"],
+        "value": [12.0, 13.5],
+    })
+
+    def fake_baidu(symbol, indicator, period="近一年"):
+        if indicator == "市盈率(TTM)":
+            return pe_df
+        if indicator == "市净率":
+            return pb_df
+        if indicator == "市现率":
+            return pcf_df
+        return pd.DataFrame()
+
+    fake_ak = types.ModuleType("akshare")
+    fake_ak.stock_zh_valuation_baidu = fake_baidu
+    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
+
+    v = val.fetch_valuation("cn_a", "002032", realtime={"price": 58.11},
+                            fetch_extra=True)
+    assert v["metrics"]["pe_ttm"] == pytest.approx(16.5)
+    assert v["metrics"]["pb_ratio"] == pytest.approx(2.0)
+    assert v["metrics"]["pcf_ratio"] == pytest.approx(13.5)
+    assert v["historical"] is not None
+    assert v["historical"]["window_label"] == "6d_baidu"
+    assert len(v["historical"]["pe_series"]) == 6
+    assert "enrichment" not in v["missing"]
+
+    a = val.analyze_valuation(v)
+    assert a["historical_percentile"]["status"] == "ok"
+    assert a["valuation_range"]["method"] == "historical_multiple_iqr"
+
+
 def test_fetch_valuation_extra_akshare_fallback_with_history(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("yfinance blocked")

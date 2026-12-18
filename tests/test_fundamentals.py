@@ -217,6 +217,32 @@ def test_yfinance_equity_fallback_roe(monkeypatch):
     assert env["metrics"]["roe_pct"] == pytest.approx(20.0)
 
 
+def test_yfinance_dividend_yield_percentage_vs_fraction(monkeypatch):
+    """Both percent (4.7) and legacy fraction (0.012) dividendYield normalize cleanly."""
+    class PctTicker:
+        info = {"financialCurrency": "CNY", "currentPrice": 58.11,
+                "dividendYield": 4.7, "trailingAnnualDividendYield": 0.047}
+        income_stmt = _stmt({"Total Revenue": (1000.0, 1100.0),
+                             "Net Income": (100.0, 110.0)})
+        balance_sheet = _stmt({})
+        cashflow = _stmt({})
+
+    monkeypatch.setitem(sys.modules, "yfinance", _fake_yf_module(PctTicker))
+    env_pct = fnd._fund_yfinance("cn_a", "002032", fnd._envelope("cn_a", "002032"))
+    assert env_pct["metrics"]["dividend_yield_pct"] == pytest.approx(4.7)
+
+    class FracTicker:
+        info = {"financialCurrency": "USD", "dividendYield": 0.012}
+        income_stmt = _stmt({"Total Revenue": (1000.0, 1100.0),
+                             "Net Income": (100.0, 110.0)})
+        balance_sheet = _stmt({})
+        cashflow = _stmt({})
+
+    monkeypatch.setitem(sys.modules, "yfinance", _fake_yf_module(FracTicker))
+    env_frac = fnd._fund_yfinance("us", "AAPL", fnd._envelope("us", "AAPL"))
+    assert env_frac["metrics"]["dividend_yield_pct"] == pytest.approx(1.2)
+
+
 def test_ycode_market_routing():
     assert fnd._ycode("cn_hk", "00700") == "00700.HK"
     assert fnd._ycode("cn_a", "600519") == "600519.SS"

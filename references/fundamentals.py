@@ -80,6 +80,39 @@ def _pct(v):
     return None if v is None else round(v * 100.0, 4)
 
 
+def extract_yf_dividend_yield_pct(info):
+    """Normalize yfinance dividendYield across fraction (0.047) and percent (4.7) APIs."""
+    if not isinstance(info, dict):
+        return None
+    dy_raw = _safe_num(info.get("dividendYield"))
+    t_dy = _safe_num(info.get("trailingAnnualDividendYield"))
+    if dy_raw is None:
+        if t_dy is None:
+            return None
+        return _pct(t_dy) if t_dy <= 0.5 else round(t_dy, 4)
+
+    if t_dy is not None and 0 < t_dy <= 0.5:
+        if abs(dy_raw - t_dy * 100.0) < abs(dy_raw - t_dy):
+            return round(dy_raw, 4)
+        return _pct(dy_raw)
+
+    div_rate = _safe_num(
+        info.get("dividendRate") or info.get("trailingAnnualDividendRate")
+    )
+    price = _safe_num(
+        info.get("currentPrice")
+        or info.get("regularMarketPrice")
+        or info.get("previousClose")
+    )
+    if div_rate is not None and price is not None and price > 0:
+        implied_pct = (div_rate / price) * 100.0
+        if abs(dy_raw - implied_pct) < abs(dy_raw * 100.0 - implied_pct):
+            return round(dy_raw, 4)
+        return _pct(dy_raw)
+
+    return round(dy_raw, 4) if dy_raw > 0.5 else _pct(dy_raw)
+
+
 def _envelope(market, code):
     """Empty-but-valid envelope used before/while any source answers."""
     return {
@@ -216,7 +249,7 @@ def _fund_yfinance(market, code, env):
         if equity not in (None, 0) and net_profit is not None:
             roe = net_profit / equity
     m["roe_pct"] = _pct(roe)
-    m["dividend_yield_pct"] = _pct(_safe_num(info.get("dividendYield")))
+    m["dividend_yield_pct"] = extract_yf_dividend_yield_pct(info)
     m["revenue_growth_pct"] = _growth(
         revenue, _frame_older(income, ("Total Revenue", "Operating Revenue")))
     m["profit_growth_pct"] = _growth(
