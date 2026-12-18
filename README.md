@@ -17,11 +17,15 @@
 | **Market Phase Awareness** | Every bar is classified `uptrend_pullback` / `downtrend_decline` / `range_swing`; the phase gates and re-weights every interpretation |
 | **Phase-Aware Combo Signal** | P4-1 combo (`comp_vol` in trends/ranges, `mr_score` in downtrends) is emitted as a `combo` object on every analysis |
 | **Empirically Validated** | P0–P4 research pipeline — 36 stocks × 3.7 years × 29,476 signals, bootstrap CIs, execution repricing, then out-of-sample paper trading |
-| **AI Deep Analysis** | Claude itself as the analysis engine, combining technical + news sentiment |
-| **Zero Config Required** | Works out-of-the-box with free data sources; more accurate with API keys configured |
-| **Strict Entry Strategy** | No chasing highs (bias >5% = no buy), prefers volume-contraction pullbacks, precise stop-loss |
-| **Persistence & Replay (P4-3/4-4)** | Signals / trades / portfolio snapshots land in SQLite (`store.py`), then replay through a T+1, fee- and limit-aware paper trader |
-| **Risk Control (P4-5)** | Position limits (20% per stock, 60% per phase), -8% single-stock stop-loss, -15% portfolio circuit breaker |
+| **9-State Decision Engine (N-02/N-10)** | Emits `decision.state` (`BUY_CANDIDATE`, `WATCHLIST`, `AVOID`, etc.) with evidence, hard overrides (`RSI > 80`, `MA5 bias > 5%`, `rr < 1.5`), and long-term technical exception |
+| **Fundamentals & Valuation (N-04/N-05)** | `--fundamentals` (15 metrics, 5 quality dimensions) and `--valuation` (PE/PB/PS/PCF/EV_EBITDA/DY, PEG, `valuation_range`, 5-tier classification) |
+| **9x4 Risk Taxonomy (N-06)** | Analytical `risk_analysis` across 9 categories × 4 severities (`LOW`–`CRITICAL`) + `INSUFFICIENT_DATA` (distinct from paper-trading `risk_monitor.py`) |
+| **User Portfolio & Thesis (N-07/N-08)** | `--portfolio` evaluates user holdings concentration/FX exposure & `portfolio_fit`; `--thesis` persists & verifies investment theses in SQLite |
+| **Deterministic Reports (N-09)** | `--report` renders single-stock (16 sections), multi-stock, and portfolio (10 sections) Markdown in EN/ZH directly from structured JSON |
+| **AI Deep Analysis** | Agent routes intent, interprets evidence/risks/thesis, and renders structured dashboards with zero fabricated metrics |
+| **Zero Config Required** | Works out-of-the-box with free data sources; more accurate with API keys or optional MCP tools configured |
+| **Persistence & Replay (P4-3/4-4)** | Research signals / trades / paper-trading portfolio snapshots land in SQLite (`store.py`), replaying through a T+1, fee- and limit-aware engine |
+| **Paper-Trading Risk Monitor (P4-5)** | Simulated execution caps (20% per stock, 60% per phase), -8% single-stock stop-loss, -15% portfolio circuit breaker (`risk_monitor.py`) |
 
 ## Quick Start
 
@@ -154,10 +158,10 @@ Want to go deeper? [Scoring System](#scoring-system) explains the 100 points,
 Verify the installation (only the last command needs network):
 
 ```bash
-python3 -m pytest tests/ -q                                     # 171 passed, fully offline, ~0.5s
+python3 -m pytest tests/ -q                                     # 386 passed, fully offline
 python3 references/score_config.py | head -3                     # prints the threshold registry
 python3 references/stock_data_fetcher.py --stocks "600519" --days 30 > /tmp/smoke.json
-python3 -c "import json;d=json.load(open('/tmp/smoke.json'));print(d['total_success'], d['stocks'][0]['trend_score']['signal'], d['stocks'][0]['combo']['phase'])"
+python3 -c "import json;d=json.load(open('/tmp/smoke.json'));print(d['total_success'], d['stocks'][0]['decision']['state'], d['stocks'][0]['combo']['phase'])"
 ```
 
 Optional credentials — see [Data Source Configuration](#data-source-configuration-optional-enhancement):
@@ -235,11 +239,20 @@ python3 references/stock_data_fetcher.py --stocks "600519,000001,300750,TSLA,AAP
 | `--stocks` | *required* | Comma-separated codes: A-share `600519`, HK `HK00700`, US `TSLA`, or Chinese names |
 | `--days` | `120` | History bars used for the indicators |
 | `--news` | off | Attach `news[]` items (A-share: free akshare East Money; HK/US: `TAVILY_API_KEY` or `SERPAPI_KEY`) |
+| `--fundamentals` | off | Fetch annual fundamentals envelope (15 metrics + 5 quality dimensions; N-04) |
+| `--valuation` | off | Enrich valuation remotely (`ev_ebitda`, `ps_ratio`, `pcf_ratio`, `dividend_yield_pct`, historical series; N-05) |
+| `--portfolio` | — | User holdings JSON string or file path for `user_portfolio_analysis` & per-stock `portfolio_fit` (N-07) |
+| `--fx-rates` | — | Explicit FX rates JSON string or file path for cross-currency conversion (e.g. `'{"USD->CNY":7.2}'`; N-07) |
+| `--thesis` | — | Investment thesis JSON string or file path to review against current evidence (`thesis_review`; N-08) |
+| `--thesis-db` | — | SQLite DB path storing investment theses (`investment_theses` table) for lookup & review persistence (N-08) |
+| `--report` | off | Attach deterministic Markdown report (`report_markdown`) to output JSON (N-09) |
+| `--report-lang` | `en` | Language (`en` / `zh`) for deterministic Markdown report generation (N-09) |
+| `--report-out` | — | File path to write the generated Markdown report (N-09) |
 | `--backtest` | off | Backtest mode: replay history, emit signals + forward returns, pool IC by market phase |
 | `--backtest-days` | `252` | Backtest lookback window (trading days) |
 | `--forward-days` | `5,10,20` | Forward-return horizons (trading days) |
 | `--calibrate` | off | Derive suggested component weights from backtest ICs (stderr table + JSON `calibration`) |
-| `--calibrate-method` | `tanh` | IC → weight multiplier mapping (`tanh` / `linear`) |
+| `--calibrate-method` | `tanh` | IC -> weight multiplier mapping (`tanh` / `linear`) |
 | `--ab-test` | off | A/B the suggested weights against defaults on identical fetched data |
 
 Notes:
@@ -269,6 +282,8 @@ Analysis-mode envelope:
 | `data_sources` | Availability/key status per source (`available` / `not installed` / `configured` / `not set`) — **availability, not what actually served the data** (see `data_quality.sources`) |
 | `stocks[]` | One object per ticker (schema below) |
 | `errors[]` | One object per ticker that raised (schema below) |
+| `user_portfolio` *(with `--portfolio`)* | Top-level user holdings summary (`schema_type: "user_portfolio_analysis"`: total value, `weight_basis`, `fx_basis`, exposures, P&L, breaches, rebalancing suggestions; N-07) |
+| `report_markdown` *(with `--report`)* | Deterministic Markdown report rendered from the envelope in `en` or `zh` (N-09) |
 | `total_requested` / `total_success` | Counts |
 | `success` / `status` | `success` is `true` only when every requested ticker succeeded; `status` is `success` / `partial` / `failure` / `no_data` (N-01) |
 
@@ -304,6 +319,9 @@ Each `stocks[]` entry:
 | `combo` | Phase-aware combo: `phase`, `primary`, `primary_score`, `weight`, `secondary`, `secondary_score`, `gates[]`, `gate_results`, `gate_blocked`, `combo_score`, `context`. `null` when the helper modules are missing or the bar is still in warmup |
 | `fundamentals` *(with `--fundamentals`)* | N-04 fundamental layer: `{data, analysis}`. `data` = `{market, code, currency, source, fetched_at, period_type, report_period, metrics{15 keys}, missing{reason per gap}, status}` (`ok`/`partial`/`insufficient`); `analysis` = five dimension grades (`profitability`, `growth`, `cash_flow_quality`, `financial_safety`, `competitive_position`; levels `strong`/`ok`/`weak`/`insufficient`) + `overall` + `confidence_impact` (`none`/`minor`/`major`) + `warnings[]`. Missing values are never guessed — every gap is explained in `missing`. `null` when the flag is off or every source failed |
 | `valuation` *(always computed locally; `--valuation` adds remote enrichment)* | N-05 valuation workflow: `{data, analysis}`. `data` = unified envelope (`currency`, `financial_currency`, `period_type`, `metric_period_types`, `metrics{pe_ratio, pe_ttm, pb_ratio, ps_ratio, pcf_ratio, ev_ebitda, dividend_yield_pct}`, `missing`, `historical`, `status`); `analysis` = strict `classification` (`LOW` / `REASONABLE` / `SLIGHTLY_EXPENSIVE` / `EXPENSIVE` / `EXTREME` / `INSUFFICIENT_DATA`), `confidence_impact`, `abnormal_metrics`, `comparability` (currency & TTM/annual guards), `historical_percentile`, `peer_comparison`, `market_comparison`, `growth_adjusted` (PEG), `valuation_range`, `margin_of_safety_pct` |
+| `risk_analysis` | N-06 analytical risk taxonomy (`references/risk_analysis.py`): `overall_risk_level`, `weighted_score`, `confidence_impact`, `categories` (9 domains: `financial`, `business`, `valuation`, `technical`, `market`, `liquidity`, `policy`, `currency`, `portfolio_concentration` across `LOW`/`MEDIUM`/`HIGH`/`CRITICAL`/`INSUFFICIENT_DATA`), `flags[]`, `active_flags[]`, `data_warnings[]` |
+| `portfolio_fit` *(with `--portfolio`)* | N-07 candidate stock fit (`schema_type: "user_portfolio_fit"`): `action` (`ADD`/`HOLD`/`REDUCE`/`DO_NOT_ADD`), `current_weight`, `suggested_max_position`, marginal risk delta, concentration check, `missing_warnings[]` |
+| `thesis_review` *(with `--thesis` / `--thesis-db`)* | N-08 thesis verification (`status`: `THESIS_VALID` / `THESIS_WEAKENED` / `THESIS_BROKEN` / `INSUFFICIENT_DATA`, `previous_status`, `breached_exits[]`, `recommended_action`, `next_review_date`, `status_history[]`) |
 | `recent_bars` / `as_of` / `total_bars` | Last 10 bars (dates aligned to the indicator input), indicator cutoff date, bars fetched |
 | `news[]` *(with `--news`)* | `title`, `content`, `url`, `date`, `source`, `publisher`; the analyzer additionally sets `age_days`, `sentiment`, `event_type[]`, `major_risk` |
 | `news_summary` *(with `--news`)* | `sentiment_score` (14-day half-life, range [-1, 1]), `sentiment_label`, `counts`, `event_types[]`, `has_major_risk`, `dated_items`, `total_items`, `stale` |
@@ -342,18 +360,30 @@ Decision-layer hard rules (N-10) — each can block `BUY_CANDIDATE` on its own:
 - `phase = downtrend_decline` → trend continuation (only a gate-confirmed mean-reversion
   setup reaches `SMALL_POSITION_ONLY`)
 - `rr_ratio < 1.5`, sealed limit-up, or a `>= 5%` float unlock within 30 days
-- Long-term horizon (N-04): a `long_term` horizon without fundamental evidence
+- Long-term horizon (N-04/N-10): a `long_term` horizon without fundamental evidence
   (`fundamentals` absent or `analysis.overall = insufficient`) can never reach
   `BUY_CANDIDATE` — it demotes to `WATCHLIST`; a `major` fundamental confidence
-  impact also lowers `confidence` one step
-- Valuation gate (N-05): `EXTREME` valuation blocks fresh `BUY_CANDIDATE` in any
-  horizon (`WATCHLIST` technical / `AVOID` long-term); in `long_term` mode,
-  `EXPENSIVE` or `INSUFFICIENT_DATA` valuation also blocks `BUY_CANDIDATE`
-  (`WATCHLIST`), and long-term `suggested_action_range` prefers `valuation_range`
-  over a precise target price
+  impact also lowers `confidence` one step. Conversely, when `long_term` fundamentals
+  and valuation are healthy, technical-only hard gates (`RSI > 80`, `MA5 bias > 5%`,
+  `downtrend_decline`, `rr < 1.5`) apply the **Long-Term Exception** (`long_term_exception_applied: true`,
+  `long_term_priority_note`), routing to `WATCHLIST` or `SMALL_POSITION_ONLY` instead of `AVOID`
+- Valuation & risk & thesis gates (N-05/N-06/N-08): `EXTREME` valuation, `CRITICAL` analytical
+  risk in any category, or `THESIS_BROKEN` blocks fresh `BUY_CANDIDATE` (`AVOID` / `WATCHLIST`);
+  in `long_term` mode, `EXPENSIVE` or `INSUFFICIENT_DATA` valuation also blocks `BUY_CANDIDATE`
+  and prefers `valuation_range` (`bear` / `base` / `bull`) over a precise target price
 
 These live in the decision layer only: `calc_trend_score` and the frozen backtest signal
 distribution are unchanged, so every `reports/*.json` research number still reproduces.
+
+#### Portfolio Terminology Disambiguation (N-11)
+
+The repository uses the word "portfolio" in three distinct, isolated contexts — do not confuse them:
+
+| Context | Module / Storage | Schema / Purpose |
+| ------- | ---------------- | ---------------- |
+| **1. Research Rotation Portfolio (`研究轮动组合`)** | `references/p2_schedule.py`, `references/p4_combo_backtest.py` | Equal-weight / phase-weighted historical signal rotation backtest on fixed/random research universes |
+| **2. Paper-Trading Account Snapshot (`模拟盘账户快照`)** | `references/store.py` (`portfolio` & `trades` tables), `references/paper_trader.py`, `references/risk_monitor.py` | Daily T+1 simulated execution ledger tracking cash, simulated holdings, `-8%` stop-loss, and `-15%` portfolio circuit breaker |
+| **3. User Investment Portfolio (`用户真实持仓组合分析`)** | `references/portfolio_analysis.py` (`--portfolio` CLI) | `user_portfolio_analysis` and per-stock `user_portfolio_fit` analyzing actual user holdings, FX/market/industry exposure, concentration breaches, and `ADD`/`HOLD`/`REDUCE`/`DO_NOT_ADD` fit |
 
 #### Offline research, persistence & replay toolchain
 
@@ -473,7 +503,7 @@ Risk gates (defaults from `score_config.RISK`, applied inside the replay when ri
 #### Tests
 
 ```bash
-python3 -m pytest tests/ -q                        # 171 passed, fully offline, ~0.5s
+python3 -m pytest tests/ -q                        # 386 passed, fully offline
 python3 -m pytest tests/test_paper_trader.py -q    # one suite
 python3 -m pytest tests/ -q -k combo               # only tests matching "combo"
 ```
@@ -806,7 +836,7 @@ HK/US:   Tavily -> SerpAPI (Google News) -> Claude WebSearch
 ## Validation & Production Toolchain (P0–P4)
 
 The scoring/combo system is not guesswork — it was built through four evidence-gated phases
-(evidence archive: [.github/handoff/HANDOFF.md](.github/handoff/HANDOFF.md) §16; decision log: [.github/handoff/DECISIONS.md](.github/handoff/DECISIONS.md)):
+(evidence archive: [.github/ai/handoff.md](.github/ai/handoff.md) §16; decision log: [.github/ai/decisions.md](.github/ai/decisions.md)):
 
 | Phase | Question | Headline result |
 | ----- | -------- | --------------- |
@@ -856,60 +886,80 @@ RiskMonitor (on by default) -> entry gates 20%/stock + 60%/phase,
 ```text
 stock-analysis/
 +-- docs/
-|   +-- SKILL.md                       # Skill entry point (agent workflow STEP 1-5)
+|   +-- SKILL.md                       # Skill entry point (intent routing + STEP 1-6 workflow)
 |   +-- requirement.md                 # Product requirements baseline
 +-- README.md                          # This file
-+-- .github/handoff/
-|   +-- HANDOFF.md                    # Session handoff: state, evidence, runbooks
-|   +-- DECISIONS.md                  # Decision log (adopted / rejected, with evidence)
++-- .github/ai/
+|   +-- handoff.md                     # Session handoff: state, evidence, §17 upgrade backlog
+|   +-- decisions.md                   # Decision log (adopted / rejected, with evidence)
 +-- references/
-|   +-- stock_data_fetcher.py          # Core: analyze_stock() / backtest_stock() / calc_trend_score()
+|   +-- stock_data_fetcher.py          # Core: analyze_stock() / backtest_stock() / build_decision() / CLI
+|   +-- fundamentals.py                # N-04: annual fundamentals envelope & 5-dimension quality model
+|   +-- valuation.py                   # N-05: multi-multiple valuation, DCF range & 5-level classifier
+|   +-- risk_analysis.py               # N-06: 9x4 analytical risk taxonomy & confidence impact
+|   +-- portfolio_analysis.py          # N-07: user_portfolio_analysis & user_portfolio_fit
+|   +-- investment_thesis.py           # N-08: thesis persistence, due-date lookup & 4-state verification
+|   +-- report_generator.py            # N-09: deterministic single/multi/portfolio Markdown renderer (EN/ZH)
 |   +-- signal_combo.py                # P4-1: phase-aware combo signal
 |   +-- mr_signal.py                   # P1-5: mean reversion + candidate components
 |   +-- score_config.py                # P3-14: centralized thresholds (SIGNAL/GATES/MR/COMBO/RISK/COSTS)
 |   +-- score_calibration.py           # P1-7: score -> probability calibration
-|   +-- store.py                       # P4-3: SQLite persistence (signals/trades/portfolio)
+|   +-- component_calibration.py       # O-8: isotonic calibration diagnostics (research only)
+|   +-- store.py                       # P4-3 / N-08: SQLite persistence (signals/trades/portfolio/investment_theses)
 |   +-- paper_trader.py                # P4-4: paper-trading replay engine
-|   +-- risk_monitor.py                # P4-5: position limits / stop-loss / circuit breaker / EOD
+|   +-- daily_update.py                # Daily signal store + replay automation
+|   +-- risk_monitor.py                # P4-5: paper-trading position limits / stop-loss / circuit breaker / EOD
 |   +-- p0_backtest.py                 # P0: evidence-expansion harness
 |   +-- p1_eval.py                     # P1: signal evaluation harness
 |   +-- p2_execution.py                # P2: execution re-pricing harness
-|   +-- p2_schedule.py                 # P2-12: rotation-portfolio simulation
+|   +-- p2_schedule.py                 # P2-12: research rotation-portfolio simulation
 |   +-- p4_combo_backtest.py           # P4-1b: combo vs single-signal backtest (+ --save-store)
 |   +-- analysis-prompt-template.md    # AI analysis framework template
 |   +-- output-format-template.md      # Decision dashboard output format
 +-- reports/                           # JSON evidence artifacts (signals.db is gitignored)
-+-- tests/                             # 96 pytest cases across 9 suites
++-- tests/                             # 386 pytest cases across 24 suites
 ```
 
 ## Testing
 
 ```bash
-python3 -m pytest tests/ -q      # 171 passed, fully offline (~0.5s)
+python3 -m pytest tests/ -q      # 386 passed, fully offline
 ```
 
-| Suite | Cases | Covers |
-| ----- | ----- | ------ |
-| `test_ic_stats.py` | 11 | bootstrap CI / IC math |
-| `test_mr_signal.py` | 4 | mean-reversion components |
-| `test_p2_execution.py` | 6 | execution re-pricing + limit rules |
-| `test_score_config.py` | 5 | threshold registry |
-| `test_signal_combo.py` | 5 | phase-aware combination |
-| `test_analyze_combo.py` | 4 | `analyze_stock()` combo integration |
-| `test_store.py` | 7 | SQLite roundtrip / upsert / queries |
-| `test_paper_trader.py` | 31 | replay engine + risk gates + metrics |
-| `test_risk_monitor.py` | 23 | position limits / stop-loss / circuit breaker / EOD |
-| `test_valuation_fallback.py` | 24 | P/E, P/B fallback chain + tencent-first priorities (symbol mapping / chain order / failure skip / provenance) |
-| `test_bar_partial.py` | 22 | intraday partial-bar flag + session pro-rated vol_ratio (exchange-tz sessions / wiring / backtest-path invariance) |
-| `test_name_unify.py` | 16 | realtime.name unification (CJK whitespace cleanup / degraded-name backfill chain / wiring) |
+| Suite | Covers |
+| ----- | ------ |
+| `test_ic_stats.py` | bootstrap CI / IC math |
+| `test_mr_signal.py` | mean-reversion components |
+| `test_p2_execution.py` | execution re-pricing + limit rules |
+| `test_score_config.py` | threshold registry |
+| `test_signal_combo.py` | phase-aware combination |
+| `test_analyze_combo.py` | `analyze_stock()` combo integration |
+| `test_store.py` | SQLite roundtrip / upsert / queries |
+| `test_paper_trader.py` | replay engine + risk gates + metrics |
+| `test_risk_monitor.py` | paper-trading position limits / stop-loss / circuit breaker / EOD |
+| `test_daily_update.py` | daily signal refresh & replay pipeline |
+| `test_component_calibration.py` | O-8 isotonic calibration diagnostics |
+| `test_valuation_fallback.py` | P/E, P/B fallback chain + tencent-first priorities |
+| `test_unlock_fallback.py` | A-share float unlock lookup & gate fallback |
+| `test_bar_partial.py` | intraday partial-bar flag + session pro-rated vol_ratio |
+| `test_name_unify.py` | `realtime.name` unification & degraded-name backfill |
+| `test_decision_contract.py` | N-02/N-03 9-state decision & market_rules schema contract |
+| `test_fundamentals.py` | N-04 15-metric fundamentals & 5-dimension quality contract |
+| `test_valuation.py` | N-05 valuation multiples, comparability guards & range |
+| `test_risk_analysis.py` | N-06 9x4 risk taxonomy & insufficient-data behavior |
+| `test_portfolio_analysis.py` | N-07 `user_portfolio_analysis` & `user_portfolio_fit` + FX/isolation |
+| `test_investment_thesis.py` | N-08 thesis SQLite persistence, due lookup & 4-state review |
+| `test_report_generator.py` | N-09 single (16 sections) / multi / portfolio (10 sections) EN/ZH reports |
+| `test_end_to_end_contract.py` | N-10 RSI/MA5 boundary grid, long-term exception & cross-market CLI |
+| `test_output_format.py` | template, README & SKILL.md schema & contract verification |
 
 ## Companion Documents
 
 | Document | Audience | Contents |
 | -------- | -------- | -------- |
-| `docs/SKILL.md` | Agent | Trigger definition, STEP 1-5 workflow, hard rules, offline toolchain appendix |
-| `.github/handoff/HANDOFF.md` | Maintainer / next session | Current state, core numbers, file map, rerun commands, runbook, optimizations (§15), research archive (§16) |
-| `.github/handoff/DECISIONS.md` | Maintainer | Decision log: adopted / rejected decisions with evidence and dates |
+| `docs/SKILL.md` | Agent | Trigger definition, intent routing matrix, STEP 1-6 workflow, MCP boundary, offline toolchain |
+| `.github/ai/handoff.md` | Maintainer / next session | Current state, core numbers, file map, rerun commands, runbook, optimizations (§15), research archive (§16), upgrade plan (§17) |
+| `.github/ai/decisions.md` | Maintainer | Decision log: adopted / rejected decisions with evidence and dates |
 
 ## Inspiration
 

@@ -107,3 +107,54 @@ def test_template_exposes_investment_thesis_contract():
         assert st in TEMPLATE, f"thesis status {st} missing from template"
 
 
+ROOT = Path(__file__).parents[1]
+PROMPT_TEMPLATE = (ROOT / "references" / "analysis-prompt-template.md").read_text(encoding="utf-8")
+README_DOC = (ROOT / "README.md").read_text(encoding="utf-8")
+SKILL_DOC = (ROOT / "docs" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_analysis_prompt_template_n11_contract():
+    for state in sdf.DECISION_STATES:
+        assert state in PROMPT_TEMPLATE, f"{state} missing from analysis-prompt-template.md"
+    assert sdf.DECISION_DISCLAIMER in PROMPT_TEMPLATE
+    assert "35%" in PROMPT_TEMPLATE and "25%" in PROMPT_TEMPLATE and "20%" in PROMPT_TEMPLATE
+    assert "suggested_action_range" in PROMPT_TEMPLATE
+    assert "Best price to enter" not in PROMPT_TEMPLATE
+    assert "Output in English by default" not in PROMPT_TEMPLATE
+
+
+def test_readme_n11_links_flags_and_portfolio_disambiguation():
+    assert ".github/handoff/" not in README_DOC
+    assert ".github/ai/handoff.md" in README_DOC
+    assert ".github/ai/decisions.md" in README_DOC
+    for flag in ("--fundamentals", "--valuation", "--portfolio", "--fx-rates",
+                 "--thesis", "--thesis-db", "--report", "--report-lang", "--report-out"):
+        assert flag in README_DOC, f"CLI flag {flag} missing from README.md"
+    for term in ("user_portfolio_analysis", "user_portfolio_fit",
+                 "p2_schedule.py", "paper_trader.py", "store.py"):
+        assert term in README_DOC, f"portfolio disambiguation term {term} missing from README.md"
+
+
+def test_skill_md_n12_subworkflow_delegation_and_mcp_boundaries():
+    expected_subworkflows = (
+        "stock-data-retrieval",
+        "stock-technical-analysis",
+        "stock-news-sentiment",
+        "stock-fundamental-analysis",
+        "stock-valuation-analysis",
+        "stock-risk-analysis",
+        "stock-investment-decision",
+        "stock-portfolio-analysis",
+        "stock-investment-thesis",
+        "stock-backtest-calibration",
+        "stock-report-generation",
+    )
+    for wf in expected_subworkflows:
+        assert wf in SKILL_DOC, f"sub-workflow {wf} missing from docs/SKILL.md"
+    assert "mcp:<provider_name>" in SKILL_DOC
+    assert "INSUFFICIENT_DATA" in SKILL_DOC
+    assert "thesis" in SKILL_DOC.split("---")[1].lower()
+    assert "backtest" in SKILL_DOC.split("---")[1].lower()
+
+
+

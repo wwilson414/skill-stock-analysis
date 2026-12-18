@@ -9,11 +9,13 @@ description: |
 
   It supports:
   1. Short-to-medium-term technical analysis
-  2. Long-term investment analysis
-  3. Valuation review
-  4. Risk review
-  5. Portfolio-aware decision support
-  6. Backtest and signal calibration
+  2. Long-term investment analysis & fundamental quality review
+  3. Valuation review (multi-multiple, PEG, DCF/valuation range)
+  4. Analytical risk review (9x4 taxonomy)
+  5. Portfolio-aware decision support & rebalancing fit
+  6. Investment thesis recording, persistence, and scheduled review
+  7. Backtest and signal calibration
+  8. Deterministic multi-language Markdown report generation
 
   The skill provides decision-support states rather than guaranteed buy/sell instructions.
   All conclusions must include evidence, risks, data sources, update time, and limitations.
@@ -21,10 +23,12 @@ description: |
   Trigger scenarios:
   - User provides stock tickers for analysis
   - User asks about stock trends or technical setup
-  - User requests short-term trading dashboard
-  - User asks whether a stock is suitable for long-term investment
+  - User requests short-term trading dashboard or deterministic Markdown report
+  - User asks whether a stock is suitable for long-term investment or fundamental quality
   - User asks whether a stock is overvalued or risky
-  - User asks how a stock fits into a portfolio
+  - User asks how a stock fits into a portfolio or how holdings are exposed
+  - User asks to record, look up, or review an investment thesis
+  - User asks to backtest, validate, or calibrate trading signals
 
   Example inputs:
   - "Analyze TSLA PLTR"
@@ -32,6 +36,8 @@ description: |
   - "Check HK00700 for me"
   - "Is Tencent suitable for long-term investment?"
   - "Is AAPL expensive now?"
+  - "Review my 600519 investment thesis"
+  - "Run backtest calibration on 600519,TSLA"
 allowed-tools:
   - Read
   - Write
@@ -61,19 +67,37 @@ You are responsible for reasoning, interpretation, and report generation.
 
 ---
 
-# 1. Intent Routing
+# 1. Intent Routing & Sub-Workflow Delegation
 
-Before analysis, classify the user intent.
+Before analysis, classify the user intent and select the active sub-workflows from the delegation matrix below. Single-request analysis may compose multiple sub-workflows over the same shared JSON envelope.
 
-| Intent Type | Typical Request | Primary Workflow |
-|---|---|---|
-| Technical trading analysis | "How is TSLA today?", "Analyze 600519 trend" | Technical Analysis Workflow |
-| Swing opportunity | "Can I buy this pullback?", "Is this a good entry?" | Phase-Aware Technical Workflow |
-| Long-term investment | "Is Tencent suitable for long-term holding?" | Fundamental Investment Workflow |
-| Valuation review | "Is AAPL expensive now?" | Valuation Analysis Workflow |
-| Risk review | "What are the risks of this stock?" | Risk Analysis Workflow |
-| Portfolio context | "How does this fit my portfolio?" | Portfolio-Aware Workflow |
-| Backtest/calibration | "Validate this signal", "Run backtest" | Backtest Calibration Workflow |
+| Intent Type | Typical Request | Primary Sub-Workflow(s) | Entry Point / CLI Flags |
+|---|---|---|---|
+| Technical trading analysis | "How is TSLA today?", "Analyze 600519 trend" | `stock-data-retrieval` -> `stock-technical-analysis` -> `stock-investment-decision` | `stock_data_fetcher.py --stocks ...` |
+| Swing / news opportunity | "Can I buy this pullback?", "Analyze 600519 with news" | `stock-data-retrieval` -> `stock-technical-analysis` -> `stock-news-sentiment` -> `stock-risk-analysis` -> `stock-investment-decision` | `stock_data_fetcher.py --stocks ... --news` |
+| Long-term investment | "Is Tencent suitable for long-term holding?" | `stock-data-retrieval` -> `stock-fundamental-analysis` -> `stock-valuation-analysis` -> `stock-risk-analysis` -> `stock-investment-decision` (`horizon="long_term"`) | `stock_data_fetcher.py --stocks ... --fundamentals --valuation` (+ `horizon="long_term"` in reasoning / `build_decision`) |
+| Valuation review | "Is AAPL expensive now?" | `stock-data-retrieval` -> `stock-valuation-analysis` | `stock_data_fetcher.py --stocks ... --fundamentals --valuation` |
+| Risk review | "What are the risks of this stock?" | `stock-data-retrieval` -> `stock-risk-analysis` | `stock_data_fetcher.py --stocks ... --fundamentals --valuation --news` |
+| Portfolio context | "How does this fit my portfolio?" | `stock-data-retrieval` -> `stock-portfolio-analysis` -> `stock-risk-analysis` -> `stock-investment-decision` | `stock_data_fetcher.py --stocks ... --portfolio <json> [--fx-rates <json>]` |
+| Thesis recording / review | "Record my thesis for 600519", "Review due theses" | `stock-investment-thesis` (+ `-fundamentals`, `-valuation`, `-risk-analysis`) | `stock_data_fetcher.py --stocks ... --thesis <json> [--thesis-db <db>]` or `references/investment_thesis.py` |
+| Report export | "Generate a bilingual Markdown dashboard" | `stock-report-generation` | `stock_data_fetcher.py ... --report --report-lang en\|zh [--report-out <md>]` or `references/report_generator.py` |
+| Backtest & calibration | "Validate this signal", "Run backtest" | `stock-backtest-calibration` | `stock_data_fetcher.py --stocks ... --backtest --calibrate --ab-test` |
+
+## 1.1 Sub-Workflow Capability & Degradation Matrix (N-12)
+
+| Sub-Workflow | Implementation Module | Required Inputs | Optional Inputs | Shared JSON Output Keys | Degradation / Missing-Data Rule |
+|---|---|---|---|---|---|
+| `stock-data-retrieval` | `references/stock_data_fetcher.py` | Normalized `stocks[]`, `days` | API keys (`TUSHARE_TOKEN`, `HITHINK_FINANCE_API_KEY`) | `realtime`, `recent_bars`, `data_quality`, `currency`, `market_rules`, `as_of`, `errors[]` | Multi-source fallback chain; per-ticker isolation (`errors[]` with `error_code`/`retryable`) |
+| `stock-technical-analysis` | `references/stock_data_fetcher.py`, `signal_combo.py`, `mr_signal.py` | OHLCV `bars` (>=61 rows recommended) | Benchmark index (`CSI300`/`HSI`/`SPY`) | `indicators` (`ma`, `macd`, `rsi`, `volume`, `bias`, `support`, `context`, `risk`, `relative_strength`, `tradability`), `trend_score`, `combo` | Insufficient history skips warmup cleanly (`combo = null`); missing benchmark defaults RS score to neutral (`2/4`) |
+| `stock-news-sentiment` | `references/stock_data_fetcher.py` | Stock `code`, `name`, `--news` | `TAVILY_API_KEY`, `SERPAPI_KEY`, WebSearch | `news[]`, `news_summary` (`sentiment_score`, `sentiment_label`, `event_types`, `has_major_risk`, `stale`) | Built-in chain degrades gracefully to WebSearch or `stale: true` ("No significant recent news found") |
+| `stock-fundamental-analysis` | `references/fundamentals.py` | `market`, `code`, `--fundamentals` | External MCP statements (`mcp:*`) | `fundamentals` (`data{15 metrics, missing, status}`, `analysis{5 dimensions, overall, confidence_impact}`) | Never invents missing ratios; gaps recorded in `missing`, `overall = insufficient` blocks long-term `BUY_CANDIDATE` |
+| `stock-valuation-analysis` | `references/valuation.py` | `realtime` PE/PB (always computed locally) | `--valuation`, `fundamentals`, historical/peer metrics | `valuation` (`data{7 multiples, status}`, `analysis{classification, abnormal_metrics, comparability, valuation_range, margin_of_safety_pct}`) | Missing or negative/zero multiples never scored `LOW`; degrades to `INSUFFICIENT_DATA` and comparability warnings |
+| `stock-risk-analysis` | `references/risk_analysis.py` | Stock context (`indicators`, `valuation`, `events`) | `fundamentals`, `news_summary`, `portfolio_fit` | `risk_analysis` (`categories` 9 domains × 4 severities + `INSUFFICIENT_DATA`, `flags[]`, `overall_risk_level`, `weighted_score`, `data_warnings[]`) | Unassessed categories stay `INSUFFICIENT_DATA` with `data_warnings`; isolated from `risk_monitor.py` |
+| `stock-investment-decision` | `references/stock_data_fetcher.py` (`build_decision()`) | `trend_score`, `combo`, `indicators`, `risk_analysis`, `valuation` | `horizon`, `fundamentals`, `news_summary`, `portfolio_fit`, `thesis_review` | `decision` (`state`, `horizon`, `confidence`, `hard_gates`, `suggested_action_range`, `position_size_suggestion`, `long_term_exception_applied`) | Deterministic demotion on hard gates or weak data quality (`RECHECK_REQUIRED`/`WATCHLIST`); long-term exception prevents technical-only `AVOID` |
+| `stock-portfolio-analysis` | `references/portfolio_analysis.py` | `--portfolio` JSON/file | `--fx-rates`, stock fundamentals/valuation/risk | Top-level `user_portfolio` (`user_portfolio_analysis`), per-stock `portfolio_fit` (`user_portfolio_fit`) | Missing FX/industry/cost emits explicit `missing_warnings[]`; strictly isolated from `store.py` `portfolio` table |
+| `stock-investment-thesis` | `references/investment_thesis.py`, `store.py` | `--thesis` / `--thesis-db` | `fundamentals`, `valuation`, `risk_analysis`, `realtime` | `thesis_review` (`status`: `THESIS_VALID`/`THESIS_WEAKENED`/`THESIS_BROKEN`/`INSUFFICIENT_DATA`, `breached_exits[]`, `status_history[]`) | Missing fundamental/metric proof degrades to `INSUFFICIENT_DATA` (never auto-marks `THESIS_VALID`) |
+| `stock-backtest-calibration` | `references/stock_data_fetcher.py` (`--backtest`), `p0_backtest.py`, `p1_eval.py`, `score_calibration.py`, `component_calibration.py` | `--stocks`, `--backtest`, `--backtest-days` | `--forward-days`, `--calibrate`, `--ab-test`, `--universe` | `mode: "backtest"`, `phase_analysis`, `calibration`, `ab_test` | Skips tickers with short history (`INSUFFICIENT_HISTORY`); calibration changes require human sign-off |
+| `stock-report-generation` | `references/report_generator.py` | Structured stock or envelope JSON (`--report`) | `--report-lang en\|zh`, `--report-out <path>` | Top-level `report_markdown` | Renders missing modules as explicit `INSUFFICIENT_DATA`/caveat blocks while keeping verbatim disclaimer |
 
 If intent is ambiguous:
 
@@ -342,6 +366,20 @@ MCP or additional data tools may be used for:
 - Limit-up / limit-down data
 - Dragon-Tiger board
 - Abnormal movement reasons
+
+## 7.1 External MCP Capability Boundaries & Merge Contract (N-12)
+
+When an optional external MCP server (such as `hithink-finance-*` or another financial data MCP) is connected:
+
+1. **Strict Envelope Mapping**: Any external MCP payload MUST map into the existing contract schemas rather than creating ad-hoc fields:
+   - Financial statements & ratios -> `fundamentals.data.metrics` (`revenue_yoy`, `net_profit_yoy`, `gross_margin_pct`, `net_margin_pct`, `roe_pct`, `roic_pct`, `ocf`, `fcf`, `debt_ratio_pct`, etc.) with `period_type` and reporting `currency` (`CNY`/`HKD`/`USD`).
+   - Valuation multiples & historical series -> `valuation.data.metrics` (`pe_ratio`, `pe_ttm`, `pb_ratio`, `ps_ratio`, `pcf_ratio`, `ev_ebitda`, `dividend_yield_pct`) and `valuation.data.historical`.
+   - Announcements, dividends, fund/insider flow, or sector tags -> `events` / `news[]` / `portfolio_fit` (`industry`).
+2. **Source Attribution**: Always tag MCP-enriched records with `mcp:<provider_name>` (for example `mcp:hithink-finance`) inside `fundamentals.data.source`, `valuation.data.source`, or `data_quality.sources`.
+3. **Non-Blocking Fallback**: MCP enhancement is strictly **optional**. If an MCP server is absent, unauthenticated, rate-limited, or returns empty data:
+   - Do **not** block analysis or prompt for interactive manual workarounds when free sources suffice.
+   - Automatically fall back to built-in free sources (Tencent Finance, East Money/`akshare`, Yahoo Finance/`yfinance`) and leave unverified metrics in `missing` / `INSUFFICIENT_DATA` with `data_quality` warnings.
+4. **Module Isolation**: External MCP tools may feed `fundamentals`, `valuation`, `risk_analysis`, or `user_portfolio_analysis` / `user_portfolio_fit`, but MUST NEVER overwrite frozen scoring weights (`score_config.py`) or mutate paper-trading SQLite snapshots (`store.py` `portfolio`/`trades` tables) during an analysis request.
 
 Use fundamental enhancement when the user asks about:
 

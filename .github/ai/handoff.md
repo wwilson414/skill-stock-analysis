@@ -26,13 +26,12 @@ decision_log: .github/ai/decisions.md
 
 - P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环；§15 P1（O-1~O-6）全部完成。
 - 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `decisions.md` D5。
-- §17 中 **N-01 ~ N-10 已全部落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、长期视角技术例外、市场规则归一化、基本面、估值、九类四级风险分类、用户组合、investment thesis、结构化报告与端到端跨市场契约测试）；仅剩 P2 文档、模板、提示词与 skill 路由收口（N-11/N-12）。
-- 测试基线：`pytest tests/ -q` → **383 passed**（Python 3.15.3 `.venv` 实跑全绿）。
+- §17 中 **N-01 ~ N-12 已全部落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、长期视角技术例外、市场规则归一化、基本面、估值、九类四级风险分类、用户组合、investment thesis、结构化报告、端到端跨市场契约测试，以及文档/模板/意图路由与 MCP 边界收口）。
+- 测试基线：`pytest tests/ -q` → **386 passed**（Python 3.15.3 `.venv` 实跑全绿）。
 
 ### 下一步
 
-1. 按 §17 的 N-11 同步 `SKILL.md`、`output-format-template.md`、`analysis-prompt-template.md` 与 `README.md`，消除命名/字段/能力边界差异。
-2. 按 N-12 完成 skill 意图路由矩阵与可选能力边界收口。
+1. §17 新版需求差异项（`N-01` ~ `N-12`）已全部闭环；保持样本外实盘信号追踪或按需推进 §15 低优先级研究项。
 
 ### 记录约定
 
@@ -426,6 +425,11 @@ RISK = {"max_per_stock": 0.20, "max_per_phase": 0.60, "stop_loss_pct": 0.08, "ci
 ## 10. 关键 Git Commits（变更索引）
 
 ```
+9a8d049 feat: N-10 long-term technical exception and cross-market end-to-end contract tests; 383 tests green
+10e4f74 feat: N-09 deterministic Markdown report generator (single/multi/portfolio, EN/ZH); 356 tests green
+d806d78 feat: N-08 investment thesis persistence, scheduled review, and 4-state verification; 351 tests green
+0c30323 feat: N-07 user portfolio analysis, exposure/FX rules, and single-stock fit; 342 tests green
+ffceb75 feat: N-05/N-06 full valuation workflow and 9x4 stock risk analysis model; 331 tests green
 2c4010a N-04: fundamentals data layer + 5-dimension analysis + decision integration（+25 tests）
 6d89141 feat: N-01/N-02/N-03 unified output/error/data-quality contract, decision object, market rules; 230 tests green
 eb43018 configure .github/ai docs + O-4/O-5/O-6/O-7/O-8（unlock fallback, Hard Gates, daily_update, calibration）
@@ -469,7 +473,7 @@ cd /home/wwei/workspace/skill-stock-analysis
 cat .github/ai/handoff.md .github/ai/decisions.md
 
 # 3. 验证环境
-python3 -m pytest tests/ -q          # 383 passed
+python3 -m pytest tests/ -q          # 386 passed
 python3 references/p0_backtest.py    # P0 全量（缓存 <2 min）
 
 # 4. P4 已收官（4/4 指标达成）；新版需求差异与后续任务见 §17：
@@ -769,7 +773,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 ## 17. 新版需求差异与后续任务（当前 backlog，2026-09-17）
 
 > 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准。
-> **当前进度**：`N-01` ~ `N-10`（全部 P0 与 P1 功能开发及契约测试）已实现并验证；当前测试基线 `pytest tests/ -q` → **383 passed**。下一步推进 P2（`N-11` / `N-12`）。
+> **当前进度**：`N-01` ~ `N-12`（全部 P0、P1 与 P2 项）已全部实现并验证；当前测试基线 `pytest tests/ -q` → **386 passed**。
 
 ### 17.1 已确认落地的能力边界
 
@@ -782,6 +786,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 - Investment Thesis 记录与复核（`references/investment_thesis.py` + `store.py` `investment_theses` 表，N-08）已落地：支持幂等 upsert、按到期日查询、退出条件解析/校验、缺失基本面降级 `INSUFFICIENT_DATA`、四态复核与时间戳审计历史，以及 `--thesis` / `--thesis-db` 集成。
 - 结构化报告生成（`references/report_generator.py`，N-09）已落地：支持单股 16 节、多股汇总与组合 10 节确定性 Markdown 渲染，中英双语、保留原始币种、显式回退/缺失警告与完整免责声明，并接入 `--report` / `--report-lang` / `--report-out`。
 - 硬闸门、长期例外与跨市场端到端契约（N-10）已落地：`RSI > 80` / `MA5 bias > 5%` 全网格硬闸门、长期投资视角对弱技术面保留 `WATCHLIST`/`SMALL_POSITION_ONLY` 例外（不豁免弱基本面或 `EXTREME` 估值），以及 A 股/港股/美股端到端 CLI 全量契约已通过验证。
+- 文档、模板与意图路由收口（N-11、N-12）已落地：`analysis-prompt-template.md` 同步 9 态决策枚举/双期限权重/`suggested_action_range`/完整免责声明，`README.md` 修正 `.github/ai/*` 链接、同步全部 CLI 与输出契约并区分三类组合概念，`docs/SKILL.md` 建立 11 类 `stock-*` 子工作流委托矩阵与可选 MCP 边界，且均由 `tests/test_output_format.py` 自动校验。
 - 新闻搜索/情绪摘要、T+1/涨跌停/费用执行模拟、模拟盘回放、RiskMonitor、SQLite signals/trades/portfolio 持久化、回测/校准/A-B 工具已实现。
 - `risk_monitor.py` 的仓位/止损/熔断是执行风控，与 `risk_analysis.py` 分析风险分类职责已严格分离。
 - `store.py` 的 portfolio 是模拟盘日快照，与 `portfolio_analysis.py`（`user_portfolio_analysis` / `user_portfolio_fit`）严格隔离。
@@ -954,13 +959,31 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 
 ### 17.4 P2：文档、路由与命名收口
 
-#### N-11 同步 SKILL、模板、分析提示词与 README
+#### N-11 ✅ 同步 SKILL、模板、分析提示词与 README
+
+> **状态（已实现并验证）：** 已完成三类文档/模板全量同步：`references/analysis-prompt-template.md`
+> 对齐 9 态 `decision.state` 枚举、短中期/长期双套权重、技术硬闸门与长期例外，移除
+> 伪精确 `Entry price` 要求并改用 `decision.suggested_action_range`、匹配用户语言、保留
+> 原币种并强制附带完整 `DECISION_DISCLAIMER`；`README.md` 修正所有 `.github/ai/handoff.md`
+> 与 `.github/ai/decisions.md` 路径、补齐 `--fundamentals`/`--valuation`/`--portfolio`/
+> `--fx-rates`/`--thesis`/`--thesis-db`/`--report`/`--report-lang`/`--report-out` CLI 与
+> 对应输出契约字段、同步文件树与测试表格，并明确区分**研究轮动组合**（`p2_schedule.py`）、
+> **模拟盘账户快照**（`store.py` / `paper_trader.py`）与**用户真实持仓组合**
+> （`portfolio_analysis.py`）三类概念。契约测试已纳入 `tests/test_output_format.py`。
 
 - **差异**：`SKILL.md` 已描述基本面/估值/组合/thesis，但没有对应代码 schema；`output-format-template.md` 仍使用旧 signal 名称；`analysis-prompt-template.md` 默认英文、要求精确 entry price，超过脚本可靠输出；README 将模拟盘快照描述为组合能力。
 - **范围**：待 N-01 至 N-09 的 schema 稳定后，同步文档的触发矩阵、输入输出、实际 CLI、缺失数据行为、用户语言、决策枚举、固定免责声明和能力边界；明确“研究回测组合”“模拟盘账户”“用户投资组合”三个名称。
 - **验收**：文档中的每个字段、命令和示例均能在代码或测试中找到对应实现；不再承诺当前没有的 MCP、entry price 或基本面能力。
 
-#### N-12 明确 skill 路由与可选能力边界
+#### N-12 ✅ 明确 skill 路由与可选能力边界
+
+> **状态（已实现并验证）：** 已更新 `docs/SKILL.md`：在 frontmatter `description` 补充
+> investment thesis 记录/复核、backtest/signal calibration 与结构化报告生成的触发场景；
+> 扩展 `# 1. Intent Routing & Sub-Workflow Delegation` 建立覆盖全部 11 个子工作流
+> （`stock-data-retrieval` 至 `stock-report-generation`）的路由表与能力/降级边界矩阵；
+> 在 `# 7.1 External MCP Capability Boundaries & Merge Contract` 明确可选外部 MCP
+> 数据的 schema 映射、来源标记（`mcp:<provider_name>`）、非阻塞降级（`INSUFFICIENT_DATA`）
+> 及与模拟盘 `store.py` 的隔离边界。契约测试已纳入 `tests/test_output_format.py`，全套 **386 passed**。
 
 - **差异**：当前只有一个主 `SKILL.md`，推荐的 `stock-fundamental-analysis`、`stock-valuation-analysis`、`stock-portfolio-analysis`、`stock-investment-thesis`、`stock-report-generation` 等只是文档中的概念；backtest/calibration 也未在 frontmatter trigger scenarios 中单独体现。
 - **范围**：在不重复拆分代码的前提下，先定义主 skill 的意图路由矩阵和委托 schema；若后续拆分 skill，保持共享输出契约；明确外部 MCP 基本面增强的输入、合并、来源和降级规则。
@@ -978,7 +1001,7 @@ N-01 统一输出/错误/数据质量 ✅
   -> N-07 组合分析 ✅ + N-08 thesis ✅
   -> N-09 报告生成 ✅
   -> N-10 全量契约测试 ✅
-  -> N-11/N-12 文档与 skill 路由收口（← 下一步）
+  -> N-11/N-12 文档与 skill 路由收口 ✅（全部收官）
 ```
 
 **优先级裁决：**
@@ -986,4 +1009,4 @@ N-01 统一输出/错误/数据质量 ✅
 1. ~~先做 N-01 至 N-03~~（✅ 已完成），已固定跨市场输入、错误、数据质量和决策输出边界，后续模块不得各自发明字段。
 2. ~~完成 N-04 至 N-06~~（✅ N-04、N-05、N-06 已完成），已补齐长期投资所需的基本面、估值和风险分类证据。
 3. ~~随后做 N-07 至 N-10~~（✅ 已全部完成），已完成组合、thesis、报告和端到端测试，形成可供 AI 稳定消费的个人投资决策支持闭环。
-4. 最后做 N-11 至 N-12，文档以实际 schema 和测试为准；不把“SKILL.md 已写明”当作功能已实现。
+4. ~~最后做 N-11 至 N-12~~（✅ 已全部完成），文档已与实际 CLI、schema 和测试全部对齐并由契约测试守护。
