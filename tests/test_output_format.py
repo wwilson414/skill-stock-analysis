@@ -5,7 +5,7 @@ import stock_data_fetcher as sdf
 
 
 TEMPLATE = (Path(__file__).parents[1] / "references" /
-            "output-format-template.md").read_text()
+            "output-format-template.md").read_text(encoding="utf-8")
 
 
 def test_dashboard_exposes_hard_gate_status():
@@ -155,6 +155,16 @@ def test_skill_md_n12_subworkflow_delegation_and_mcp_boundaries():
     assert "INSUFFICIENT_DATA" in SKILL_DOC
     assert "thesis" in SKILL_DOC.split("---")[1].lower()
     assert "backtest" in SKILL_DOC.split("---")[1].lower()
+
+
+def test_template_exposes_all_16_single_stock_and_10_portfolio_sections():
+    import report_generator as rg
+    for sec in rg.SINGLE_STOCK_SECTIONS:
+        assert sec in TEMPLATE, f"single-stock section {sec!r} missing from output-format-template.md"
+        assert sec in SKILL_DOC, f"single-stock section {sec!r} missing from docs/SKILL.md"
+    for sec in rg.PORTFOLIO_REPORT_SECTIONS:
+        assert sec in TEMPLATE, f"portfolio section {sec!r} missing from output-format-template.md"
+        assert sec in SKILL_DOC, f"portfolio section {sec!r} missing from docs/SKILL.md"
 
 
 

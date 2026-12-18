@@ -783,9 +783,10 @@ Implementation (`references/investment_thesis.py`, N-08):
 
 # 17. Output Format
 
-Generate a concise decision dashboard.
+Generate a concise decision dashboard strictly following the canonical specification in
+[references/output-format-template.md](../references/output-format-template.md).
 
-## Multi-stock Summary
+## Multi-stock Summary (Template I)
 
 Include:
 
@@ -793,11 +794,12 @@ Include:
 - Decision-state counts
 - Top candidates
 - Highest-risk names
-- Data quality warnings
+- Data quality / fallback warnings
+- Failed tickers (`errors[]`)
 
-## Per-stock Card
+## Per-stock Card (Template II — 16 Canonical Sections)
 
-Required sections:
+Required sections (in exact order):
 
 ```text
 1. Basic Info
@@ -806,15 +808,31 @@ Required sections:
 4. Confidence
 5. Price / Valuation Snapshot
 6. Technical Summary
-7. Fundamental Summary, if available
+7. Fundamental Summary
 8. News Summary
-9. Key Supporting Evidence
-10. Key Opposing Evidence
+9. Supporting Evidence
+10. Opposing Evidence
 11. Risk Flags
 12. Stop-loss / Target or Valuation Range
-13. Portfolio Fit, if available
+13. Portfolio Fit
 14. Re-evaluation Triggers
-15. Data Sources / as_of
+15. Data Sources and as_of
+16. Disclaimer
+```
+
+## Portfolio Report (Template III — 10 Canonical Sections, when `--portfolio` is supplied)
+
+```text
+1. Portfolio Summary
+2. Position Weights
+3. Market Exposure
+4. Currency Exposure
+5. Industry Exposure
+6. Risk Concentration
+7. Performance Summary
+8. Rebalancing Suggestions
+9. Key Risks
+10. Disclaimer
 ```
 
 ## Language
