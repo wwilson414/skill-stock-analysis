@@ -26,13 +26,13 @@ decision_log: .github/ai/decisions.md
 
 - P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环；§15 P1（O-1~O-6）全部完成。
 - 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `decisions.md` D5。
-- §17 中 **N-01 ~ N-09 已落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、市场规则归一化、基本面数据层与五维分析、完整估值工作流、九类四级分析风险分类模型、用户持仓组合与适配分析、investment thesis 记录与复核、结构化 Markdown 报告生成）；全量契约收口（N-10）及 P2 文档路由（N-11/N-12）仍属于 §17 待办。
-- 测试基线：`pytest tests/ -q` → **356 passed**（Python 3.15.3 `.venv` 实跑全绿）。
+- §17 中 **N-01 ~ N-10 已全部落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、长期视角技术例外、市场规则归一化、基本面、估值、九类四级风险分类、用户组合、investment thesis、结构化报告与端到端跨市场契约测试）；仅剩 P2 文档、模板、提示词与 skill 路由收口（N-11/N-12）。
+- 测试基线：`pytest tests/ -q` → **383 passed**（Python 3.15.3 `.venv` 实跑全绿）。
 
 ### 下一步
 
-1. 按 §17 的 N-10 复核并补齐端到端硬闸门与跨市场契约测试收口。
-2. 按 N-11 → N-12 完成文档、模板、提示词与 skill 意图路由收口。
+1. 按 §17 的 N-11 同步 `SKILL.md`、`output-format-template.md`、`analysis-prompt-template.md` 与 `README.md`，消除命名/字段/能力边界差异。
+2. 按 N-12 完成 skill 意图路由矩阵与可选能力边界收口。
 
 ### 记录约定
 
@@ -204,8 +204,9 @@ tests/
 ├── test_risk_analysis.py   # N-06 九类四级风险分类、缺失保护、职责分离与决策联动 44 项
 ├── test_portfolio_analysis.py # N-07 用户组合暴露、FX/权重口径、集中度、再平衡与单股适配 10 项
 ├── test_investment_thesis.py # N-08 thesis 持久化幂等、四种复核状态、退出条件与缺失保护 8 项
-└── test_report_generator.py # N-09 单股16节/多股汇总/组合10节/中英双语/免责声明与 CLI 5 项
-（合计 356 项：`pytest tests/ -q` 全绿）
+├── test_report_generator.py # N-09 单股16节/多股汇总/组合10节/中英双语/免责声明与 CLI 5 项
+└── test_end_to_end_contract.py # N-10 硬闸门不变式、长期例外、跨市场端到端成功与部分失败 CLI 契约 27 项
+（合计 383 项：`pytest tests/ -q` 全绿）
 ```
 
 ---
@@ -468,7 +469,7 @@ cd /home/wwei/workspace/skill-stock-analysis
 cat .github/ai/handoff.md .github/ai/decisions.md
 
 # 3. 验证环境
-python3 -m pytest tests/ -q          # 342 passed
+python3 -m pytest tests/ -q          # 383 passed
 python3 references/p0_backtest.py    # P0 全量（缓存 <2 min）
 
 # 4. P4 已收官（4/4 指标达成）；新版需求差异与后续任务见 §17：
@@ -768,7 +769,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 ## 17. 新版需求差异与后续任务（当前 backlog，2026-09-17）
 
 > 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准。
-> **当前进度**：`N-01` ~ `N-09` 已实现并验证；当前测试基线 `pytest tests/ -q` → **356 passed**。下一步推进 `N-10`。
+> **当前进度**：`N-01` ~ `N-10`（全部 P0 与 P1 功能开发及契约测试）已实现并验证；当前测试基线 `pytest tests/ -q` → **383 passed**。下一步推进 P2（`N-11` / `N-12`）。
 
 ### 17.1 已确认落地的能力边界
 
@@ -780,6 +781,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 - 用户持仓组合分析（`references/portfolio_analysis.py`，N-07）已落地：提供 `analyze_user_portfolio()` 与 `assess_portfolio_fit()`，支持 `--portfolio` / `--fx-rates`，输出显式 `weight_basis` / `fx_basis`、多维暴露、浮盈亏、股息贡献、加权波动率/回撤、集中度分级、再平衡建议与 `ADD`/`HOLD`/`REDUCE`/`DO_NOT_ADD` 适配建议，并与 `store.py` 模拟盘 `portfolio` 快照表严格分名隔离。
 - Investment Thesis 记录与复核（`references/investment_thesis.py` + `store.py` `investment_theses` 表，N-08）已落地：支持幂等 upsert、按到期日查询、退出条件解析/校验、缺失基本面降级 `INSUFFICIENT_DATA`、四态复核与时间戳审计历史，以及 `--thesis` / `--thesis-db` 集成。
 - 结构化报告生成（`references/report_generator.py`，N-09）已落地：支持单股 16 节、多股汇总与组合 10 节确定性 Markdown 渲染，中英双语、保留原始币种、显式回退/缺失警告与完整免责声明，并接入 `--report` / `--report-lang` / `--report-out`。
+- 硬闸门、长期例外与跨市场端到端契约（N-10）已落地：`RSI > 80` / `MA5 bias > 5%` 全网格硬闸门、长期投资视角对弱技术面保留 `WATCHLIST`/`SMALL_POSITION_ONLY` 例外（不豁免弱基本面或 `EXTREME` 估值），以及 A 股/港股/美股端到端 CLI 全量契约已通过验证。
 - 新闻搜索/情绪摘要、T+1/涨跌停/费用执行模拟、模拟盘回放、RiskMonitor、SQLite signals/trades/portfolio 持久化、回测/校准/A-B 工具已实现。
 - `risk_monitor.py` 的仓位/止损/熔断是执行风控，与 `risk_analysis.py` 分析风险分类职责已严格分离。
 - `store.py` 的 portfolio 是模拟盘日快照，与 `portfolio_analysis.py`（`user_portfolio_analysis` / `user_portfolio_fit`）严格隔离。
@@ -936,9 +938,15 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 - **范围**：从统一 JSON 生成单股/多股/组合 Markdown；报告按用户语言输出，保留原始货币；明确基本信息、决策、期限、估值、技术、基本面、新闻、证据、风险、止损/目标或估值区间、组合适配、复评触发器、来源/as_of、免责声明。
 - **验收**：报告不读取隐藏推理，所有结论能追溯到结构化字段；数据缺失和回退源可见；每份用户报告包含 requirement 规定的完整免责声明；新增单股、组合和多股摘要测试。
 
-#### N-10 补齐硬闸门与契约测试
+#### N-10 ✅ 补齐硬闸门与契约测试
 
-> **部分进展**：`RSI > 80` 与 `MA5 bias > 5%` 两条技术硬闸门及 N-01~N-09 契约测试已落地（`tests/test_decision_contract.py`、`tests/test_fundamentals.py`、`tests/test_valuation.py`、`tests/test_risk_analysis.py`、`tests/test_portfolio_analysis.py`、`tests/test_investment_thesis.py`、`tests/test_report_generator.py`）；待做一次端到端跨市场契约全检并正式收口。
+> **状态（已实现并验证）：** 在 `references/stock_data_fetcher.py` 新增
+> `_is_long_term_horizon()` 及长期视角技术例外规则（弱技术面在基本面 `strong`/`ok`
+> 且估值非 `EXPENSIVE`/`EXTREME`/`INSUFFICIENT_DATA`、且无非技术 `CRITICAL`/`HIGH`
+> 风险时映射为 `WATCHLIST` 或 `SMALL_POSITION_ONLY`；`intent` 输出 `long_term`）；
+> 新增 `tests/test_end_to_end_contract.py`（27 用例）覆盖 `RSI > 80` / `MA5 bias > 5%`
+> 跨分数/对齐/相位/期限全网格硬闸门不变式、长期例外对比、`600519.SH,0700.HK,AAPL`
+> 全链路跨市场 CLI 契约以及部分失败/降级回退传播。全套 **383 passed**。
 
 - **差异**：`calc_trend_score()` 对 RSI 和 Bias 主要是降分，尚未显式保证 `RSI > 80`、`MA5 bias > 5%` 永不产生 `BUY_CANDIDATE`；现有测试未覆盖新版完整输出契约、基本面、风险、组合、thesis 和报告。
 - **范围**：在技术决策层增加两条显式 gate，并区分技术短中期与长期例外；补充 ticker、市场规则、币种、数据回退、错误 JSON、估值分类、风险对象、组合、thesis、报告和 disclaimer 测试。
@@ -969,13 +977,13 @@ N-01 统一输出/错误/数据质量 ✅
   -> N-06 风险分类 ✅
   -> N-07 组合分析 ✅ + N-08 thesis ✅
   -> N-09 报告生成 ✅
-  -> N-10 全量契约测试（← 下一步：技术硬闸门与 N-01~N-09 契约已完成，待端到端收口）
-  -> N-11/N-12 文档与 skill 路由收口
+  -> N-10 全量契约测试 ✅
+  -> N-11/N-12 文档与 skill 路由收口（← 下一步）
 ```
 
 **优先级裁决：**
 
 1. ~~先做 N-01 至 N-03~~（✅ 已完成），已固定跨市场输入、错误、数据质量和决策输出边界，后续模块不得各自发明字段。
 2. ~~完成 N-04 至 N-06~~（✅ N-04、N-05、N-06 已完成），已补齐长期投资所需的基本面、估值和风险分类证据。
-3. 随后做 N-07 至 N-10，完成组合、thesis、报告和端到端测试，形成可供 AI 稳定消费的个人投资决策支持闭环。
+3. ~~随后做 N-07 至 N-10~~（✅ 已全部完成），已完成组合、thesis、报告和端到端测试，形成可供 AI 稳定消费的个人投资决策支持闭环。
 4. 最后做 N-11 至 N-12，文档以实际 schema 和测试为准；不把“SKILL.md 已写明”当作功能已实现。

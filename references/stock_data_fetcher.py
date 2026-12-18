@@ -3128,6 +3128,14 @@ def _re_evaluation_triggers(state: str, indicators: dict) -> list:
     return out
 
 
+def _is_long_term_horizon(horizon: str) -> bool:
+    """True when *horizon* denotes a multi-year / long-term investment horizon."""
+    if not horizon:
+        return False
+    h = str(horizon).lower()
+    return "long" in h or "year" in h
+
+
 def _fundamentals_gate(fundamentals, horizon: str) -> str | None:
     """N-04 acceptance: a long-term BUY_CANDIDATE requires fundamental evidence.
 
@@ -3137,8 +3145,7 @@ def _fundamentals_gate(fundamentals, horizon: str) -> str | None:
     keep working with fundamentals absent (it is still only decision-support
     for trading, not a long-term conclusion).
     """
-    long_term = bool(horizon) and "long" in str(horizon).lower()
-    if long_term:
+    if _is_long_term_horizon(horizon):
         if not fundamentals:
             return ("fundamentals: not fetched — a long-term BUY_CANDIDATE "
                     "requires fundamental evidence")
@@ -3160,10 +3167,9 @@ def _valuation_gate(valuation, horizon: str) -> str | None:
     if not va:
         return None
     cls = va.get("classification")
-    long_term = bool(horizon) and "long" in str(horizon).lower()
     if cls == "EXTREME":
         return "valuation: EXTREME — valuation stretched, blocks BUY_CANDIDATE"
-    if long_term:
+    if _is_long_term_horizon(horizon):
         if cls == "INSUFFICIENT_DATA":
             return ("valuation: INSUFFICIENT_DATA — a long-term BUY_CANDIDATE "
                     "requires valuation evidence")
@@ -3391,18 +3397,20 @@ def build_decision(market: str, score: dict, combo, indicators: dict,
 
     # N-05: valuation classification can block BUY_CANDIDATE (EXTREME in any
     # horizon; EXPENSIVE or INSUFFICIENT_DATA in long-term mode).
+    long_term = _is_long_term_horizon(horizon)
     val_gate = _valuation_gate(valuation, horizon)
     if val_gate:
         if val_gate not in gates:
             gates.append(val_gate)
         if state == "BUY_CANDIDATE":
             va = _valuation_analysis(valuation)
-            long_term = bool(horizon) and "long" in str(horizon).lower()
             state = ("AVOID" if long_term and va and va.get("classification") == "EXTREME"
                      else "WATCHLIST")
 
     # N-06: analytical risk classification gates (CRITICAL blocks entry;
     # HIGH in financial/business/policy/concentration/liquidity blocks BUY_CANDIDATE).
+    crit_fired = False
+    high_cnt = 0
     if isinstance(risk_analysis, dict):
         if risk_analysis.get("overall_risk_level") == "INSUFFICIENT_DATA":
             state = "RECHECK_REQUIRED"
@@ -3416,9 +3424,31 @@ def build_decision(market: str, score: dict, combo, indicators: dict,
                 if state in ("BUY_CANDIDATE", "SMALL_POSITION_ONLY"):
                     state = "AVOID"
             elif high_cnt > 0:
-                long_term = bool(horizon) and "long" in str(horizon).lower()
                 if state == "BUY_CANDIDATE":
                     state = "AVOID" if (long_term and high_cnt >= 2) else "WATCHLIST"
+
+    # N-10 Long-Term Exception: technical weakness alone (downtrend/bearish MA/
+    # low technical score) must not force AVOID/STRONG_AVOID/SELL_OR_EXIT when
+    # fundamental quality and valuation support a long-term thesis without
+    # critical/high non-technical risks.
+    ra_cats = (risk_analysis.get("categories") or {}) if isinstance(risk_analysis, dict) else {}
+    non_tech_crit = any(
+        c != "technical" and isinstance(f, dict) and f.get("severity") == "CRITICAL"
+        for c, f in ra_cats.items()
+    )
+    if long_term and state in ("AVOID", "STRONG_AVOID", "SELL_OR_EXIT") \
+            and not non_tech_crit and high_cnt == 0:
+        fund_overall = ((fundamentals or {}).get("analysis") or {}).get("overall")
+        va = _valuation_analysis(valuation)
+        val_cls = va.get("classification") if va else None
+        if fund_overall in ("strong", "ok") and (
+            va is None or val_cls not in ("EXPENSIVE", "EXTREME", "INSUFFICIENT_DATA")
+        ):
+            if fund_overall == "strong" and val_cls == "LOW" \
+                    and not overbought and not overextended:
+                state = "SMALL_POSITION_ONLY"
+            else:
+                state = "WATCHLIST"
 
     if state not in DECISION_STATES:  # defensive: never emit an unknown state
         state = "RECHECK_REQUIRED"
@@ -3495,9 +3525,17 @@ def _decision_payload(market, state, horizon, score, combo, indicators,
                      "concentration limits"),
         }
 
+    long_term = _is_long_term_horizon(horizon)
+    intent_str = "long_term" if long_term else "technical"
+    horizon_assumption = (
+        f"Horizon assumed to be {horizon} (long-term investment mode: fundamental "
+        f"quality, valuation, and risk dominate; technicals serve as entry timing reference)."
+        if long_term else
+        f"Horizon assumed to be {horizon} (technical mode)."
+    )
     if isinstance(portfolio, dict):
         assumptions = [
-            f"Horizon assumed to be {horizon} (technical mode).",
+            horizon_assumption,
             "Portfolio context supplied: concentration and exposure limits are "
             "evaluated alongside technical setup; position cap reflects portfolio ceilings.",
             "Fundamentals and full valuation are not part of this decision; a "
@@ -3506,7 +3544,7 @@ def _decision_payload(market, state, horizon, score, combo, indicators,
         ]
     else:
         assumptions = [
-            f"Horizon assumed to be {horizon} (technical mode).",
+            horizon_assumption,
             "No portfolio supplied: the state is expressed from a fresh-entry "
             "perspective; holders should map AVOID/HOLD/REDUCE/SELL_OR_EXIT "
             "through the portfolio workflow.",
@@ -3518,7 +3556,7 @@ def _decision_payload(market, state, horizon, score, combo, indicators,
     return {
         "state": state,
         "horizon": horizon,
-        "intent": "technical",
+        "intent": intent_str,
         "confidence": confidence,
         "supporting_evidence": _supporting_evidence(score, combo, indicators, valuation),
         "opposing_evidence": _opposing_evidence(score, combo, indicators, gates, valuation),
