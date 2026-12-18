@@ -283,4 +283,9 @@ When `bar_partial` is `false`, leave `bar_partial_note` empty.
 > The disclaimer text must match `decision.disclaimer` / the requirement verbatim; never shorten it.
 > The data-source line must list what actually served the data (`data_quality.sources`), not the
 > libraries that happen to be installed.
+>
+> Deterministic generator (N-09): `references/report_generator.py` (`render_report()`,
+> `render_single_stock_report()`, `render_multi_stock_summary()`, `render_portfolio_report()`)
+> renders single-stock (16 sections), multi-stock, and portfolio (10 sections) Markdown directly
+> from structured JSON (`--report`, `--report-lang en|zh`, `--report-out <path>`).
 ```

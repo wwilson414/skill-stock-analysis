@@ -26,14 +26,13 @@ decision_log: .github/ai/decisions.md
 
 - P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环；§15 P1（O-1~O-6）全部完成。
 - 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `decisions.md` D5。
-- §17 中 **N-01 ~ N-08 已落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、市场规则归一化、基本面数据层与五维分析、完整估值工作流、九类四级分析风险分类模型、用户持仓组合与适配分析、investment thesis 记录与复核）；结构化报告（N-09）仍属于 §17 待办。
-- 测试基线：`pytest tests/ -q` → **351 passed**（Python 3.15.3 `.venv` 实跑全绿）。
+- §17 中 **N-01 ~ N-09 已落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、市场规则归一化、基本面数据层与五维分析、完整估值工作流、九类四级分析风险分类模型、用户持仓组合与适配分析、investment thesis 记录与复核、结构化 Markdown 报告生成）；全量契约收口（N-10）及 P2 文档路由（N-11/N-12）仍属于 §17 待办。
+- 测试基线：`pytest tests/ -q` → **356 passed**（Python 3.15.3 `.venv` 实跑全绿）。
 
 ### 下一步
 
-1. 按 §17 的 N-09 实现结构化报告生成（从统一 JSON 生成单股/多股/组合 Markdown 报告，含完整免责声明与溯源）。
-2. 按 N-10 完成剩余报告生成契约测试。
-3. 按 N-11 → N-12 完成文档、模板与 skill 路由收口。
+1. 按 §17 的 N-10 复核并补齐端到端硬闸门与跨市场契约测试收口。
+2. 按 N-11 → N-12 完成文档、模板、提示词与 skill 意图路由收口。
 
 ### 记录约定
 
@@ -151,6 +150,7 @@ references/
 ├── risk_analysis.py        # N-06: 股票分析风险分类模型（9 类 × 4 级 + INSUFFICIENT_DATA，与执行风控分离）
 ├── portfolio_analysis.py   # N-07: 用户持仓组合分析与单股适配/边际风险（user_portfolio_analysis / user_portfolio_fit）
 ├── investment_thesis.py    # N-08: investment thesis 结构化记录、退出条件评估与定期复核
+├── report_generator.py     # N-09: 单股(16节)/多股汇总/组合(10节)确定性 Markdown 报告生成
 ├── mr_signal.py            # P1-5: 均值回归 + 候选组件（compute_components）
 ├── signal_combo.py         # P4-1: 分 phase 组合信号（compute_combo_signal / combo_signal_series）
 ├── p0_backtest.py          # P0: 证据扩展 harness
@@ -203,8 +203,9 @@ tests/
 ├── test_valuation.py       # N-05 估值信封、异常/跨币种/口径校验、区间与决策集成 30 项
 ├── test_risk_analysis.py   # N-06 九类四级风险分类、缺失保护、职责分离与决策联动 44 项
 ├── test_portfolio_analysis.py # N-07 用户组合暴露、FX/权重口径、集中度、再平衡与单股适配 10 项
-└── test_investment_thesis.py # N-08 thesis 持久化幂等、四种复核状态、退出条件与缺失保护 8 项
-（合计 351 项：`pytest tests/ -q` 全绿）
+├── test_investment_thesis.py # N-08 thesis 持久化幂等、四种复核状态、退出条件与缺失保护 8 项
+└── test_report_generator.py # N-09 单股16节/多股汇总/组合10节/中英双语/免责声明与 CLI 5 项
+（合计 356 项：`pytest tests/ -q` 全绿）
 ```
 
 ---
@@ -767,7 +768,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 ## 17. 新版需求差异与后续任务（当前 backlog，2026-09-17）
 
 > 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准。
-> **当前进度**：`N-01` ~ `N-08` 已实现并验证；当前测试基线 `pytest tests/ -q` → **351 passed**。下一步推进 `N-09`。
+> **当前进度**：`N-01` ~ `N-09` 已实现并验证；当前测试基线 `pytest tests/ -q` → **356 passed**。下一步推进 `N-10`。
 
 ### 17.1 已确认落地的能力边界
 
@@ -778,6 +779,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 - 股票分析风险分类模型（`references/risk_analysis.py`，N-06）已落地：覆盖 9 类风险（`financial`/`business`/`valuation`/`technical`/`market`/`liquidity`/`policy`/`currency`/`portfolio_concentration`）× 4 级严重度（`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`）+ 无证据 `INSUFFICIENT_DATA` 护栏，接入 `analyze_stock()` 与 `build_decision()`，并与执行层 `risk_monitor.py` 严格分离。
 - 用户持仓组合分析（`references/portfolio_analysis.py`，N-07）已落地：提供 `analyze_user_portfolio()` 与 `assess_portfolio_fit()`，支持 `--portfolio` / `--fx-rates`，输出显式 `weight_basis` / `fx_basis`、多维暴露、浮盈亏、股息贡献、加权波动率/回撤、集中度分级、再平衡建议与 `ADD`/`HOLD`/`REDUCE`/`DO_NOT_ADD` 适配建议，并与 `store.py` 模拟盘 `portfolio` 快照表严格分名隔离。
 - Investment Thesis 记录与复核（`references/investment_thesis.py` + `store.py` `investment_theses` 表，N-08）已落地：支持幂等 upsert、按到期日查询、退出条件解析/校验、缺失基本面降级 `INSUFFICIENT_DATA`、四态复核与时间戳审计历史，以及 `--thesis` / `--thesis-db` 集成。
+- 结构化报告生成（`references/report_generator.py`，N-09）已落地：支持单股 16 节、多股汇总与组合 10 节确定性 Markdown 渲染，中英双语、保留原始币种、显式回退/缺失警告与完整免责声明，并接入 `--report` / `--report-lang` / `--report-out`。
 - 新闻搜索/情绪摘要、T+1/涨跌停/费用执行模拟、模拟盘回放、RiskMonitor、SQLite signals/trades/portfolio 持久化、回测/校准/A-B 工具已实现。
 - `risk_monitor.py` 的仓位/止损/熔断是执行风控，与 `risk_analysis.py` 分析风险分类职责已严格分离。
 - `store.py` 的 portfolio 是模拟盘日快照，与 `portfolio_analysis.py`（`user_portfolio_analysis` / `user_portfolio_fit`）严格隔离。
@@ -918,7 +920,17 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 - **范围**：扩展 `store.py` 或新增专用持久层，记录 ticker、市场、公司、买入日期/价格/仓位/币种、买入理由、核心 thesis、期限、回报驱动、风险、退出条件、跟踪指标、复查计划和复查笔记；用当前基本面/估值/风险数据逐条核对原假设。
 - **验收**：可创建、读取、更新、按计划复查；证据不足不判定 thesis 有效；状态变更保留时间和依据；测试覆盖持久化幂等、四种复核状态和缺失数据。
 
-#### N-09 实现结构化报告生成
+#### N-09 ✅ 实现结构化报告生成
+
+> **状态（已实现并验证）：** 新增 `references/report_generator.py` 提供
+> `render_single_stock_report()`（严格按序输出全部 16 节）、`render_multi_stock_summary()`、
+> `render_portfolio_report()`（严格按序输出全部 10 节）与 `render_report()`（含独立 CLI
+> `--input`/`--lang`/`--mode`/`--out`/`--demo`）；支持 `en`/`zh` 双语、保留原始币种
+> （`CNY`/`HKD`/`USD`）、显式展示 `fallback_used` 与 `missing_fields`、逐项溯源至结构化
+> JSON 并附带完整 `REQUIRED_DISCLAIMER`；已挂接 `stock_data_fetcher.py`（`include_report`
+> / `report_lang` 参数及 `--report`/`--report-lang`/`--report-out` CLI）、
+> `output-format-template.md` 与 `docs/SKILL.md`。
+> 测试：`tests/test_report_generator.py`（5 用例），全套 356 passed。
 
 - **差异**：当前主要由 Agent 根据模板生成报告；`output-format-template.md` 仍偏技术卡片，缺 Fundamental Summary、Portfolio Fit、Re-evaluation Triggers、Confidence、Opposing Evidence、Data Quality 和固定免责声明。
 - **范围**：从统一 JSON 生成单股/多股/组合 Markdown；报告按用户语言输出，保留原始货币；明确基本信息、决策、期限、估值、技术、基本面、新闻、证据、风险、止损/目标或估值区间、组合适配、复评触发器、来源/as_of、免责声明。
@@ -926,7 +938,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 
 #### N-10 补齐硬闸门与契约测试
 
-> **部分进展**：`RSI > 80` 与 `MA5 bias > 5%` 两条技术硬闸门及 N-01~N-08 契约测试已落地（`tests/test_decision_contract.py`、`tests/test_fundamentals.py`、`tests/test_valuation.py`、`tests/test_risk_analysis.py`、`tests/test_portfolio_analysis.py`、`tests/test_investment_thesis.py`）；剩余报告生成契约测试待 N-09 完成后补齐。
+> **部分进展**：`RSI > 80` 与 `MA5 bias > 5%` 两条技术硬闸门及 N-01~N-09 契约测试已落地（`tests/test_decision_contract.py`、`tests/test_fundamentals.py`、`tests/test_valuation.py`、`tests/test_risk_analysis.py`、`tests/test_portfolio_analysis.py`、`tests/test_investment_thesis.py`、`tests/test_report_generator.py`）；待做一次端到端跨市场契约全检并正式收口。
 
 - **差异**：`calc_trend_score()` 对 RSI 和 Bias 主要是降分，尚未显式保证 `RSI > 80`、`MA5 bias > 5%` 永不产生 `BUY_CANDIDATE`；现有测试未覆盖新版完整输出契约、基本面、风险、组合、thesis 和报告。
 - **范围**：在技术决策层增加两条显式 gate，并区分技术短中期与长期例外；补充 ticker、市场规则、币种、数据回退、错误 JSON、估值分类、风险对象、组合、thesis、报告和 disclaimer 测试。
@@ -956,8 +968,8 @@ N-01 统一输出/错误/数据质量 ✅
   -> N-05 估值 ✅
   -> N-06 风险分类 ✅
   -> N-07 组合分析 ✅ + N-08 thesis ✅
-  -> N-09 报告生成（← 下一步）
-  -> N-10 全量契约测试（技术硬闸门与 N-01~N-08 契约已完成，余项随 N-09 补齐）
+  -> N-09 报告生成 ✅
+  -> N-10 全量契约测试（← 下一步：技术硬闸门与 N-01~N-09 契约已完成，待端到端收口）
   -> N-11/N-12 文档与 skill 路由收口
 ```
 

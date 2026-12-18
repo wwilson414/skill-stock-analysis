@@ -783,6 +783,15 @@ Required sections:
 
 Use the same language as the user unless the user requests otherwise.
 
+Deterministic Markdown generation (`references/report_generator.py`, N-09):
+
+- Pass `--report` (attaches `report_markdown` to JSON), `--report-lang en|zh`, and/or
+  `--report-out <path.md>` to `stock_data_fetcher.py`, or run `references/report_generator.py`
+  directly (`--input <json> --lang en|zh --mode auto|stock|envelope|portfolio --out <md>`).
+- Generates single-stock (all 16 sections), multi-stock summary, and portfolio (all 10 sections)
+  reports directly from structured JSON fields without hidden reasoning, preserving original
+  currencies (`CNY`/`HKD`/`USD`), visible fallback/missing-data caveats, and the verbatim disclaimer.
+
 Prices should remain in original currency:
 
 ```text

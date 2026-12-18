@@ -3880,13 +3880,31 @@ def _compute_thesis_review(stock_result: dict, thesis: dict = None,
         return None
 
 
+def _render_report_markdown(payload: dict, lang: str = "en",
+                            mode: str = "auto"):
+    """N-09: render deterministic Markdown report from structured payload (non-fatal)."""
+    try:
+        try:
+            from report_generator import render_report as _rr
+        except ImportError:
+            if not _ensure_reference_modules():
+                return None
+            from report_generator import render_report as _rr
+        return _rr(payload, lang=lang, mode=mode)
+    except Exception as e:
+        _log(f"report_generator skipped: {e}")
+        return None
+
+
 def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
                   fetch_fundamentals: bool = False,
                   fetch_valuation: bool = False,
                   portfolio: dict = None,
                   fx_rates: dict = None,
                   thesis: dict = None,
-                  thesis_db: str = None) -> dict:
+                  thesis_db: str = None,
+                  include_report: bool = False,
+                  report_lang: str = "en") -> dict:
     """Full analysis pipeline for a single stock."""
     market, normalized, display = classify_stock(code)
 
@@ -4159,6 +4177,9 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
         result["news_summary"] = news_summary
     result["thesis_review"] = _compute_thesis_review(
         result, thesis=thesis, thesis_db=thesis_db)
+    if include_report:
+        result["report_markdown"] = _render_report_markdown(
+            result, lang=report_lang, mode="stock")
     return result
 
 
@@ -4835,6 +4856,9 @@ def main():
     parser.add_argument("--fx-rates", type=str, default=None, help="Explicit FX rates JSON string or file path for cross-currency portfolio conversion (e.g. '{\"USD->CNY\":7.2}')")
     parser.add_argument("--thesis", type=str, default=None, help="Investment thesis JSON string or file path to review against current evidence (N-08)")
     parser.add_argument("--thesis-db", type=str, default=None, help="SQLite DB path storing investment theses for lookup and review persistence (N-08)")
+    parser.add_argument("--report", action="store_true", help="Attach deterministic Markdown report (`report_markdown`) to output JSON (N-09)")
+    parser.add_argument("--report-lang", choices=["en", "zh"], default="en", help="Language for generated Markdown report (default en)")
+    parser.add_argument("--report-out", type=str, default=None, help="Optional file path to write the rendered Markdown report (N-09)")
     parser.add_argument("--backtest", action="store_true", help="Run backtest calibration (walks through historical data, generates signals, tracks forward returns)")
     parser.add_argument("--backtest-days", type=int, default=252, help="Backtest lookback window in trading days (default 252)")
     parser.add_argument("--forward-days", type=str, default="5,10,20", help="Forward return horizons in trading days (comma-separated)")
@@ -4959,6 +4983,17 @@ def main():
                 if fit is not None:
                     r["portfolio_fit"] = fit
     output["success"], output["status"] = envelope_status(len(codes), len(results))
+
+    if args.report or args.report_out:
+        md = _render_report_markdown(output, lang=args.report_lang, mode="envelope")
+        if args.report:
+            output["report_markdown"] = md
+        if args.report_out and md is not None:
+            out_dir = os.path.dirname(os.path.abspath(args.report_out))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            with open(args.report_out, "w", encoding="utf-8") as fh:
+                fh.write(md)
 
     print(json.dumps(output, ensure_ascii=False, indent=2))
 
