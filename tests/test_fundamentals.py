@@ -471,3 +471,53 @@ def test_analyze_stock_fundamentals_stubbed_success(env, monkeypatch):
     a = out["fundamentals"]["analysis"]
     assert a["overall"] in ("strong", "ok", "weak", "insufficient")
     assert a["confidence_impact"] in ("none", "minor", "major")
+
+
+def test_fetch_fundamentals_enrich_missing_merges_secondary_source(monkeypatch):
+    def ak_partial(market, code, env):
+        env["metrics"]["roe_pct"] = 23.3
+        env["metrics"]["net_margin_pct"] = 7.5
+        env["source"] = "akshare"
+        env["currency"] = "CNY"
+        env["missing"] = {}
+        return fnd._fill_missing(env)
+
+    def yf_extra(market, code, env):
+        env["metrics"]["roe_pct"] = 18.0  # must NOT overwrite akshare's 23.3
+        env["metrics"]["revenue"] = 200e8
+        env["metrics"]["net_profit"] = 15e8
+        env["metrics"]["ocf"] = 18e8
+        env["metrics"]["fcf"] = 14e8
+        env["metrics"]["dividend_yield_pct"] = 4.7
+        env["source"] = "yfinance"
+        env["currency"] = "CNY"
+        env["missing"] = {}
+        return fnd._fill_missing(env)
+
+    _stub_fetcher(monkeypatch, "akshare", ak_partial)
+    _stub_fetcher(monkeypatch, "yfinance", yf_extra)
+
+    out = fnd.fetch_fundamentals("cn_a", "002032", enrich_missing=True)
+    m = out["metrics"]
+    assert out["source"] == "akshare+yfinance"
+    assert m["roe_pct"] == pytest.approx(23.3)
+    assert m["ocf"] == pytest.approx(18e8)
+    assert m["fcf"] == pytest.approx(14e8)
+    assert m["cash_conversion_ratio"] == pytest.approx(1.2)
+    assert m["dividend_yield_pct"] == pytest.approx(4.7)
+    a = fnd.analyze_fundamentals(out)
+    assert a["dimensions"]["cash_flow_quality"]["level"] == "strong"
+
+
+def test_akshare_sina_cash_conversion_ratio_mapping(monkeypatch):
+    import akshare as ak
+    monkeypatch.setattr(
+        ak, "stock_financial_analysis_indicator",
+        lambda symbol, start_year: pd.DataFrame([
+            {"日期": "2025-12-31", "净资产收益率(%)": 22.0,
+             "主营业务利润率(%)": 26.5, "销售净利率(%)": 9.8,
+             "经营现金净流量与净利润的比率(%)": 115.0},
+        ]))
+    env = fnd._fund_akshare_a("002032", fnd._envelope("cn_a", "002032"))
+    assert env["metrics"]["gross_margin_pct"] == pytest.approx(26.5)
+    assert env["metrics"]["cash_conversion_ratio"] == pytest.approx(1.15)

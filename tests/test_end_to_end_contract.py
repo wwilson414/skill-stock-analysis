@@ -271,6 +271,7 @@ def test_cross_market_end_to_end_cli_contract(tmp_path, monkeypatch, capsys):
     fake_yf.Ticker = lambda sym: FakeTicker()
     monkeypatch.setitem(sys.modules, "yfinance", fake_yf)
     monkeypatch.setitem(val._EXTRA_FETCHERS, "yfinance", lambda m, c, env: val._val_yfinance(m, c, env))
+    monkeypatch.setitem(val._EXTRA_FETCHERS, "akshare", lambda m, c, env: False)
 
     db_path = str(tmp_path / "e2e_thesis.db")
     with Store(db_path) as st:

@@ -1642,68 +1642,116 @@ def _parse_news_date(raw):
             if unit.startswith(k):
                 return (now - v).strftime("%Y-%m-%d")
         return None
-    # relative Chinese: "3 days ago", "12 hours ago", "2 months ago" ...
-    m = re.search(r"(\d+)\s*(minute|hour|day|week|month|month) ago", raw)
+    # relative Chinese: "3天前", "12小时前", "2个月前" ... + legacy English tokens
+    m = re.search(r"(\d+)\s*(分钟|小时|天|日|周|个月|月|minute|hour|day|week|month)\s*(?:前|ago)?", raw)
     if m:
         num, unit = int(m.group(1)), m.group(2)
-        delta = {"minute": timedelta(minutes=num), "hour": timedelta(hours=num),
-                 "day": timedelta(days=num), "week": timedelta(weeks=num),
-                 "month": timedelta(days=30 * num), "month": timedelta(days=30 * num)}
+        delta = {"分钟": timedelta(minutes=num), "minute": timedelta(minutes=num),
+                 "小时": timedelta(hours=num), "hour": timedelta(hours=num),
+                 "天": timedelta(days=num), "日": timedelta(days=num), "day": timedelta(days=num),
+                 "周": timedelta(weeks=num), "week": timedelta(weeks=num),
+                 "个月": timedelta(days=30 * num), "月": timedelta(days=30 * num), "month": timedelta(days=30 * num)}
         return (now - delta[unit]).strftime("%Y-%m-%d")
-    if "yesterday" in raw.lower() or "yesterday" in raw:
+    if "yesterday" in raw.lower() or "昨天" in raw or "昨日" in raw:
         return (now - timedelta(days=1)).strftime("%Y-%m-%d")
-    if "today" in raw.lower() or "today" in raw:
+    if "today" in raw.lower() or "今天" in raw or "今日" in raw:
         return now.strftime("%Y-%m-%d")
     return None
 
 
 _NEWS_POSITIVE = [
-    "positive", "pre-profit increase", "net profit growth", "net profit growth", "year-over-year growth", "beat expectations", "new high",
-    "win bid", "selected", "signed", "signed", "major contract", "buyback", "increase holding", "dividend", "dividend",
-    "cash dividend", "upgrade", "approved", "cooperation", "capacity expansion", "price increase", "price increase", "turn loss to profit", "profit",
+    "positive", "pre-profit increase", "net profit growth", "year-over-year growth", "beat expectations", "new high",
+    "win bid", "selected", "signed", "major contract", "buyback", "increase holding", "dividend",
+    "cash dividend", "upgrade", "approved", "cooperation", "capacity expansion", "price increase", "turn loss to profit", "profit",
+    "利好", "预增", "净利增长", "净利润增长", "同比增长", "超预期", "创新高", "中标", "入选", "签约", "签署",
+    "重大合同", "回购", "增持", "分红", "派息", "现金分红", "上调评级", "获批", "战略合作", "扩产", "提价", "涨价", "扭亏",
 ]
 _NEWS_NEGATIVE = [
-    "negative", "pre-loss", "first loss", "loss", "net profit decline", "net profit decline", "year-over-year decline",
+    "negative", "pre-loss", "first loss", "loss", "net profit decline", "year-over-year decline",
     "below expectations", "reduce holding", "plan to reduce", "liquidate", "unlock", "pledge", "freeze", "penalty",
     "fine", "case filed", "investigation", "warning letter", "regulatory letter", "violation", "illegal", "lawsuit", "arbitration",
     "goodwill impairment", "impairment provision", "delisting", "market maker", "downgrade", "terminate", "failure", "resignation",
     "departure", "under investigation", "inquiry",
+    "利空", "预亏", "首亏", "亏损", "净利下滑", "净利润下滑", "同比下降", "低于预期", "减持", "拟减持", "清仓",
+    "解禁", "质押", "冻结", "处罚", "罚款", "立案", "调查", "警示函", "监管函", "问询函", "违规", "违法",
+    "诉讼", "仲裁", "商誉减值", "计提减值", "退市", "下调评级", "终止", "失败", "被查",
 ]
 _MAJOR_RISK_KEYWORDS = [
     "case filed", "investigation", "delisting", "penalty", "violation", "illegal", "goodwill impairment", "pre-loss",
     "pledge", "freeze", "market maker", "inquiry",
+    "立案", "调查", "退市", "处罚", "违规", "违法", "商誉减值", "预亏", "冻结", "警示函", "问询函", "被查",
 ]
 _NEWS_EVENT_RULES = [
     ("regulatory", ["penalty", "fine", "case filed", "investigation", "warning letter", "regulatory letter", "violation",
-                    "illegal", "inquiry", "lawsuit", "arbitration", "delisting"]),
-    ("shareholder_selling", ["reduce holding", "liquidate", "unlock", "pledge"]),
-    ("buyback_holding", ["buyback", "increase holding"]),
-    ("dividend", ["dividend", "dividend", "ex-rights", "ex-dividend", "cash dividend"]),
+                    "illegal", "inquiry", "lawsuit", "arbitration", "delisting",
+                    "处罚", "罚款", "立案", "调查", "警示函", "监管函", "问询函", "违规", "违法", "诉讼", "仲裁", "退市"]),
+    ("shareholder_selling", ["reduce holding", "liquidate", "unlock", "pledge",
+                             "减持", "清仓", "解禁", "质押"]),
+    ("buyback_holding", ["buyback", "increase holding", "回购", "增持"]),
+    ("dividend", ["dividend", "ex-rights", "ex-dividend", "cash dividend",
+                  "分红", "派息", "除权", "除息", "现金分红", "高送转"]),
     ("earnings", ["pre-profit increase", "pre-loss", "quarterly report", "annual report", "interim report", "performance", "net profit",
-                  "net profit", "turn loss to profit", "loss"]),
-    ("ma_restructuring", ["acquisition", "merger", "restructuring", "backdoor listing", "private placement", "fundraising"]),
-    ("contracts_growth", ["win bid", "selected", "signed", "signed", "orders", "cooperation",
-                          "capacity expansion", "price increase", "price increase", "approved"]),
+                  "turn loss to profit", "loss",
+                  "预增", "预亏", "一季报", "三季报", "半年报", "中报", "年报", "业绩快报", "业绩预告", "净利润", "扭亏", "亏损"]),
+    ("ma_restructuring", ["acquisition", "merger", "restructuring", "backdoor listing", "private placement", "fundraising",
+                          "收购", "并购", "重组", "借壳", "定增", "募资"]),
+    ("contracts_growth", ["win bid", "selected", "signed", "orders", "cooperation",
+                          "capacity expansion", "price increase", "approved",
+                          "中标", "入选", "签约", "签署", "订单", "合作", "扩产", "提价", "涨价", "获批"]),
 ]
+
+_LIST_NEWS_TITLE_PATTERNS = (
+    "一览", "名单", "盘点", "日报", "周报", "早报", "晚报", "龙虎榜",
+    "融资客看好", "杠杆资金", "主力资金", "北向资金", "两融余额",
+    "突破五日均线", "突破十日均线", "突破年线", "涨停复盘", "牛股",
+    "top gainers", "top losers", "market roundup", "stocks to watch",
+)
+
+
+def _is_list_or_roundup_news(title: str, content: str) -> bool:
+    """O-10: True if the article is a multi-stock market roundup / list mention."""
+    import re
+    t = str(title or "")
+    c = str(content or "")
+    tl = t.lower()
+    if any(p in tl for p in _LIST_NEWS_TITLE_PATTERNS):
+        return True
+    if re.search(r"(?:增仓|加仓|减仓|净买入|净卖出|看好|突破|掘金|扎堆)\s*\d+\s*(?:股|只)", t):
+        return True
+    codes = set(re.findall(r"\b(?:00|30|60|68|92)\d{4}\b", f"{t} {c}"))
+    return len(codes) >= 4
 
 
 def analyze_news_sentiment(news_items: list) -> dict:
     """Deterministic news structuring (mutates items in place, returns summary).
 
     Per item adds: date (ISO), age_days, sentiment (positive/negative/neutral/
-    mixed), event_type (list), major_risk (bool).
+    mixed), event_type (list), major_risk (bool), is_list_news (bool), and
+    scope ('company' | 'market_list').
     Summary aggregates a time-decayed sentiment score in [-1, 1] with a
-    14-day half-life (undated items capped at weight 0.5) — makes the 30%
-    news weight reproducible instead of LLM-mood-dependent.
+    14-day half-life (undated items capped at weight 0.5, market-list roundup
+    mentions downweighted by 0.25x so company-specific events dominate).
     """
     now = datetime.now()
     total_w = pos_w = neg_w = 0.0
     counts = {"positive": 0, "negative": 0, "neutral": 0, "mixed": 0}
     event_types = set()
     has_major_risk = False
+    company_specific_count = 0
+    list_news_count = 0
 
     for it in news_items:
-        text = f"{it.get('title', '')} {it.get('content', '')}"
+        title = str(it.get("title", "") or "")
+        content = str(it.get("content", "") or "")
+        text = f"{title} {content}"
+        is_list = _is_list_or_roundup_news(title, content)
+        it["is_list_news"] = is_list
+        it["scope"] = "market_list" if is_list else "company"
+        if is_list:
+            list_news_count += 1
+        else:
+            company_specific_count += 1
+
         iso = _parse_news_date(it.get("date"))
         if iso:
             it["date"] = iso
@@ -1723,21 +1771,33 @@ def analyze_news_sentiment(news_items: list) -> dict:
         else:
             s = "neutral"
         it["sentiment"] = s
-        it["major_risk"] = any(k in text for k in _MAJOR_RISK_KEYWORDS)
+        # Do not let incidental mentions in multi-stock list roundups trigger
+        # company major_risk unless the risk keyword is in the headline itself.
+        risk_text = title if is_list else text
+        it["major_risk"] = any(k in risk_text for k in _MAJOR_RISK_KEYWORDS)
         evts = [name for name, kws in _NEWS_EVENT_RULES if any(k in text for k in kws)]
-        it["event_type"] = evts or ["other"]
+        if is_list and not evts:
+            it["event_type"] = ["market_roundup"]
+        else:
+            it["event_type"] = evts or ["other"]
         event_types.update(evts)
         has_major_risk = has_major_risk or it["major_risk"]
 
         counts[s] = counts.get(s, 0) + 1
         w = 0.5 ** (it["age_days"] / 14.0) if it["age_days"] is not None else 0.5
+        if is_list:
+            w *= 0.25
         total_w += w
         if s == "positive":
             pos_w += w
         elif s == "negative":
             neg_w += w
 
-    news_items.sort(key=lambda x: x.get("age_days") if x.get("age_days") is not None else 9999)
+    # Company-specific items first, then market-list items, ordered by recency.
+    news_items.sort(key=lambda x: (
+        1 if x.get("is_list_news") else 0,
+        x.get("age_days") if x.get("age_days") is not None else 9999,
+    ))
 
     sentiment_score = round((pos_w - neg_w) / total_w, 3) if total_w > 0 else 0.0
     if sentiment_score >= 0.15:
@@ -1752,6 +1812,8 @@ def analyze_news_sentiment(news_items: list) -> dict:
         "counts": counts,
         "event_types": sorted(event_types),
         "has_major_risk": has_major_risk,
+        "company_specific_count": company_specific_count,
+        "list_news_count": list_news_count,
         "dated_items": sum(1 for it in news_items if it.get("age_days") is not None),
         "total_items": len(news_items),
         "stale": all(it.get("age_days") is None for it in news_items) and bool(news_items),
@@ -2188,12 +2250,20 @@ def calc_tradability(realtime: dict, code: str, name: str = "") -> dict:
     return {"limit_status": status, "limit_threshold_pct": th, "change_pct": chg}
 
 
+_LAST_UNLOCK_STATUS = {}
+
+
 def fetch_upcoming_unlocks(code: str, within_days: int = 60) -> list:
     """A-share lock-up unlock upcoming events via multiple akshare sources.
 
     Returns list of {"date": "YYYY-MM-DD", "pct_of_float": float|None, "detail": str}
     sorted by date, only events within [today, today+within_days]. [] on any failure.
+    Also records `_LAST_UNLOCK_STATUS[str(code)]` ('verified_zero' when EastMoney
+    positively confirms 0 upcoming unlocks in the window, 'active' when ratio-bearing
+    events exist, or 'not_enabled' when ratio could not be resolved).
     """
+    code_key = str(code)
+    _LAST_UNLOCK_STATUS[code_key] = "not_enabled"
     if not _check_source("akshare"):
         return []
     import akshare as ak
@@ -2209,7 +2279,13 @@ def fetch_upcoming_unlocks(code: str, within_days: int = 60) -> list:
             df = fn(symbol=code)
         except Exception:
             continue
-        if df is None or getattr(df, "empty", True):
+        if df is None:
+            continue
+        if getattr(df, "empty", True):
+            if fn_name == "stock_restricted_release_queue_em":
+                _LAST_UNLOCK_STATUS[code_key] = "verified_zero"
+                _log(f"[{code}] unlocks via akshare/{fn_name}: 0 within {within_days}d (no lock-up batches)")
+                return []
             continue
         out = []
         try:
@@ -2255,8 +2331,14 @@ def fetch_upcoming_unlocks(code: str, within_days: int = 60) -> list:
             continue
         if out:
             out.sort(key=lambda x: x["date"])
+            if any(x.get("pct_of_float") is not None for x in out):
+                _LAST_UNLOCK_STATUS[code_key] = "active"
             _log(f"[{code}] unlocks via akshare/{fn_name}: {len(out)} within {within_days}d")
             return out
+        if ratio_col is not None:
+            _LAST_UNLOCK_STATUS[code_key] = "verified_zero"
+            _log(f"[{code}] unlocks via akshare/{fn_name}: 0 within {within_days}d (all batches outside window)")
+            return []
     _log(f"[{code}] no upcoming unlock data (akshare endpoints unavailable or empty)")
     return []
 
@@ -4026,6 +4108,7 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
     risk = calc_risk_levels(valid_bars, closes, ma)
     # A-share micro structure: limit status (affects buy executability) + upcoming unlock events (best-effort)
     tradability = calc_tradability(raw.get("realtime", {}), normalized, raw.get("name", ""))
+    _LAST_UNLOCK_STATUS.pop(normalized, None)
     unlocks = fetch_upcoming_unlocks(normalized, 60) if market == "cn_a" else []
     unlock_pct_30d = None
     today_str = datetime.now().strftime("%Y-%m-%d")
@@ -4033,6 +4116,8 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
     for u in unlocks:
         if today_str <= u["date"] <= horizon30 and u.get("pct_of_float") is not None:
             unlock_pct_30d = max(unlock_pct_30d or 0.0, u["pct_of_float"])
+    if unlock_pct_30d is None and _LAST_UNLOCK_STATUS.get(normalized) == "verified_zero":
+        unlock_pct_30d = 0.0
     unlock_gate_status = "active" if unlock_pct_30d is not None else "not_enabled"
     # Relative strength vs market benchmark (non-fatal if benchmark unavailable)
     try:
@@ -4093,7 +4178,7 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
                     raise
                 from fundamentals import fetch_fundamentals as _ff, \
                     analyze_fundamentals as _fa
-            fdata = _ff(market, normalized)
+            fdata = _ff(market, normalized, enrich_missing=True)
             fundamentals = {"data": fdata,
                             "analysis": _fa(fdata) if fdata else None}
         except Exception as e:

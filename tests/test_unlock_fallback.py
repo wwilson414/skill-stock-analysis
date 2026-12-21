@@ -69,3 +69,61 @@ def test_analyze_marks_unlock_gate_not_enabled(monkeypatch):
 
     assert result["events"]["unlock_gate_status"] == "not_enabled"
     assert result["indicators"]["context"]["unlock_gate_status"] == "not_enabled"
+
+
+def test_eastmoney_empty_or_past_batches_mark_verified_zero_unlock(monkeypatch):
+    past_date = (datetime.now().date() - timedelta(days=180)).strftime("%Y-%m-%d")
+    ak = SimpleNamespace(
+        stock_restricted_release_queue_em=lambda symbol: pd.DataFrame([
+            {"解禁时间": past_date, "占流通市值比例": "5.0%", "解禁数量": 10000}
+        ]),
+    )
+    monkeypatch.setattr(sdf, "_check_source", lambda name: True)
+    monkeypatch.setitem(sys.modules, "akshare", ak)
+    monkeypatch.setattr(sdf, "fetch_cn_a", lambda code, days: {
+        "ohlcv": [{"date": f"2025-{(i - 1) // 28 + 1:02d}-{(i - 1) % 28 + 1:02d}",
+                   "open": 10, "close": 10, "high": 10.1,
+                   "low": 9.9, "volume": 1000} for i in range(1, 121)],
+        "name": "苏泊尔", "source": "syn", "errors": [], "realtime": {"price": 58.0, "pe_ratio": 20.0, "pb_ratio": 3.0},
+        "adjustment": "qfq",
+    })
+    monkeypatch.setattr(sdf, "_benchmark_closes", lambda market, days=140: None)
+    monkeypatch.setattr(sdf, "calc_relative_strength",
+                        lambda market, closes, bench: {"rs_60d": 1.0, "rs_20d": 1.0})
+    monkeypatch.setattr(sdf, "calc_tradability",
+                        lambda realtime, code, name="": {"limit_status": "normal"})
+
+    result = sdf.analyze_stock("002032", days=120, fetch_news=False)
+    assert result["events"]["unlock_pct_30d"] == 0.0
+    assert result["events"]["unlock_gate_status"] == "active"
+    assert "events.unlock_pct_30d" not in result["data_quality"]["missing_fields"]
+
+
+def test_o10_chinese_news_events_and_list_news_downweighting():
+    today = datetime.now().strftime("%Y-%m-%d")
+    items = [
+        {"title": "【数据揭秘】融资客看好个股一览",
+         "content": "002043 688827 000559 002032 立案调查",
+         "date": today},
+        {"title": "苏泊尔发布2026年三季报：拟实施中期现金分红并回购股份",
+         "content": "公司业绩同比增长，拟派息并回购股份",
+         "date": today},
+    ]
+    summary = sdf.analyze_news_sentiment(items)
+
+    # Company-specific item sorted first and properly classified
+    assert items[0]["scope"] == "company"
+    assert items[0]["is_list_news"] is False
+    assert items[0]["sentiment"] == "positive"
+    assert "dividend" in items[0]["event_type"]
+    assert "buyback_holding" in items[0]["event_type"]
+
+    # List news item sorted second, tagged market_list, and its body risk word
+    # does not trigger false company major_risk
+    assert items[1]["scope"] == "market_list"
+    assert items[1]["is_list_news"] is True
+    assert items[1]["major_risk"] is False
+    assert summary["has_major_risk"] is False
+    assert summary["company_specific_count"] == 1
+    assert summary["list_news_count"] == 1
+    assert summary["sentiment_label"] == "positive"

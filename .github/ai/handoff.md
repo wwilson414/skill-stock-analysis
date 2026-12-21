@@ -27,7 +27,7 @@ decision_log: .github/ai/decisions.md
 - P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环；§15 P1（O-1~O-6）全部完成。
 - 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `decisions.md` D5。
 - §17 中 **N-01 ~ N-12 已全部落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、长期视角技术例外、市场规则归一化、基本面、估值、九类四级风险分类、用户组合、investment thesis、结构化报告、端到端跨市场契约测试，以及文档/模板/意图路由与 MCP 边界收口）。
-- 测试基线：`pytest tests/ -q` → **386 passed**（Python 3.15.3 `.venv` 实跑全绿）。
+- 测试基线：`pytest tests/ -q` → **395 passed**（Python 3.15.3 `.venv` 实跑全绿）。
 
 ### 下一步
 
@@ -473,7 +473,7 @@ cd /home/wwei/workspace/skill-stock-analysis
 cat .github/ai/handoff.md .github/ai/decisions.md
 
 # 3. 验证环境
-python3 -m pytest tests/ -q          # 386 passed
+python3 -m pytest tests/ -q          # 395 passed
 python3 references/p0_backtest.py    # P0 全量（缓存 <2 min）
 
 # 4. P4 已收官（4/4 指标达成）；新版需求差异与后续任务见 §17：
@@ -563,7 +563,7 @@ python3 references/paper_trader.py --db reports/signals.db \
 | O-7 ⚠️ | mom_confirm 用裸 20 日动量/OBV 替代总分 | 固定池 `chg20` 有提升，但 random holdout net Sharpe：score 0.118 > chg20 0.099 > obv 0.075 | ❌ 不替换生产默认；保留 `--mom-confirm-mode chg20|obv` 研究开关，变更前须重新 OOS 验收 |
 | O-8 ⚠️ | 组件/combo 级概率校准 → 驱动仓位大小 | 固定池四项均未过；random 仅 `mr_score` / `combo_score` 略过 | ❌ 不接入仓位；combo random 改善仅 0.00015，未来须固定池 + holdout 同时过 OOT Brier |
 | O-9 | downtrend 死分支：放宽触发（研究）或删除（简化） | OOS downtrend 交易 0 笔；P1-5 离散事件版 27 次、均值 -2.17% 不可用 | 放宽版须正 IC；否则删分支降低复杂度 |
-| O-10 | 新闻事件分类 + 公司专属/行业列表区分 | 10 条新闻全 neutral、event_type 全 other、多为列表新闻 | 有公司专属事件时 sentiment 非 0 |
+| O-10 ✅ | 新闻事件分类 + 公司专属/行业列表区分 | 10 条新闻全 neutral、event_type 全 other、多为列表新闻 | ✅ 已完成：恢复中英双语情绪/事件关键词，新增 `_is_list_or_roundup_news` 识别列表文（`is_list_news`/`scope`），列表文权重降为 `0.25x` 并置后排序 |
 | O-11 | 持有期按 phase 分层（5/10/20 IC 已在 FORWARD 配置） | P0 已算三档 IC | 分层后 OOS 不降 |
 
 ### P3 后置（大工程）
@@ -773,7 +773,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 ## 17. 新版需求差异与后续任务（当前 backlog，2026-09-17）
 
 > 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准。
-> **当前进度**：`N-01` ~ `N-12`（全部 P0、P1 与 P2 项）已全部实现并验证；当前测试基线 `pytest tests/ -q` → **386 passed**。
+> **当前进度**：`N-01` ~ `N-12`（全部 P0、P1 与 P2 项）及 E-1/E-2/E-3/O-10 实盘增强已全部实现并验证；当前测试基线 `pytest tests/ -q` → **395 passed**。
 
 ### 17.1 已确认落地的能力边界
 

@@ -297,11 +297,15 @@ def _row_value(row, *names):
 def _fund_akshare_a(code, env):
     """A-share annual report indicators. Mutates *env* in place, returns it.
 
-    akshare's cash-flow F10 endpoint is heavy and version-flaky; OCF/FCF stay
-    None here and are explained in `missing` rather than guessed.
+    Queries the recent 2-year window first for low latency (falling back to
+    2020 when empty) and maps all available Sina F10 profitability, growth,
+    leverage, and cash-conversion columns.
     """
     import akshare as ak
-    df = ak.stock_financial_analysis_indicator(symbol=code, start_year="2020")
+    recent_start = str(max(2020, datetime.now().year - 2))
+    df = ak.stock_financial_analysis_indicator(symbol=code, start_year=recent_start)
+    if df is None or df.empty:
+        df = ak.stock_financial_analysis_indicator(symbol=code, start_year="2020")
     if df is None or df.empty:
         raise RuntimeError("akshare returned no indicator rows")
     row = df.iloc[-1].to_dict()
@@ -311,8 +315,12 @@ def _fund_akshare_a(code, env):
         if col in row:
             env["report_period"] = str(row.get(col))[:10]
             break
-    m["roe_pct"] = _row_value(row, "净资产收益率(%)", "加权平均净资产收益率(%)")
-    m["gross_margin_pct"] = _row_value(row, "销售毛利率(%)", "销售毛利率")
+    m["roe_pct"] = _row_value(
+        row, "净资产收益率(%)", "加权平均净资产收益率(%)", "摊薄净资产收益率(%)"
+    )
+    m["gross_margin_pct"] = _row_value(
+        row, "销售毛利率(%)", "销售毛利率", "主营业务利润率(%)"
+    )
     m["net_margin_pct"] = _row_value(row, "销售净利率(%)", "销售净利率")
     m["revenue_growth_pct"] = _row_value(
         row, "营业收入增长率(%)", "主营业务收入增长率(%)")
@@ -321,6 +329,19 @@ def _fund_akshare_a(code, env):
     m["debt_ratio_pct"] = _row_value(row, "资产负债率(%)", "资产负债率")
     m["current_ratio"] = _row_value(row, "流动比率")
     m["interest_debt"] = _row_value(row, "短期借款")
+    m["revenue"] = _row_value(row, "主营业务收入(元)", "营业总收入", "营业收入")
+    m["net_profit"] = _row_value(row, "净利润(元)", "净利润", "归属母公司股东的净利润")
+    m["ocf"] = _row_value(row, "经营活动产生的现金流量净额", "经营现金净流量")
+
+    ccr_pct = _row_value(row, "经营现金净流量与净利润的比率(%)")
+    if ccr_pct is not None:
+        m["cash_conversion_ratio"] = round(ccr_pct / 100.0, 4)
+    else:
+        ocfps = _row_value(row, "每股经营性现金流(元)", "每股经营现金流(元)")
+        eps = _row_value(row, "摊薄每股收益(元)", "加权每股收益(元)", "基本每股收益(元)")
+        if ocfps is not None and eps not in (None, 0):
+            m["cash_conversion_ratio"] = round(ocfps / eps, 4)
+
     m["dividend_yield_pct"] = None  # not in this endpoint
     if env["source"] is None:
         env["source"] = "akshare"
@@ -334,15 +355,20 @@ _FETCHERS = {
 }
 
 
-def fetch_fundamentals(market: str, code: str) -> dict:
+def fetch_fundamentals(market: str, code: str,
+                       enrich_missing: bool = False) -> dict:
     """Fetch the fundamental envelope; never raises, never guesses.
 
     Sources are tried in `_FUNDAMENTALS_CHAIN` order; the first one that
-    returns at least one non-None metric wins. An envelope is always
-    returned (status "insufficient" when everything failed).
+    returns at least one non-None metric wins. When *enrich_missing* is True
+    and the primary source returned `"partial"` (with a canonical source name
+    from `_FUNDAMENTALS_CHAIN`), remaining sources in the chain are queried
+    to backfill any metrics still `None`.
     """
     env = _envelope(market, code)
-    for name in _FUNDAMENTALS_CHAIN.get(market, ()):
+    chain = list(_FUNDAMENTALS_CHAIN.get(market, ()))
+    primary_idx = None
+    for idx, name in enumerate(chain):
         try:
             env = _FETCHERS[name](market, code, env)
         except Exception as e:
@@ -352,9 +378,59 @@ def fetch_fundamentals(market: str, code: str) -> dict:
             env["missing"] = {"source": f"{name} failed: {str(e)[:160]}"}
             continue
         if env["status"] != "insufficient":
-            env["fetched_at"] = datetime.now().isoformat()
-            return env
-    env["source"] = None
+            primary_idx = idx
+            break
+
+    if primary_idx is None:
+        env["source"] = None
+        env["fetched_at"] = datetime.now().isoformat()
+        return env
+
+    if (enrich_missing and env["status"] == "partial"
+            and env.get("source") in chain):
+        for extra_name in chain[primary_idx + 1:]:
+            if all(env["metrics"].get(k) is not None for k in METRIC_KEYS):
+                break
+            try:
+                extra_env = _FETCHERS[extra_name](
+                    market, code, _envelope(market, code)
+                )
+            except Exception as e:
+                _log(f"[{market}:{code}] {extra_name} fundamentals enrichment "
+                     f"failed: {type(e).__name__}: {str(e)[:120]}")
+                continue
+            if not isinstance(extra_env, dict):
+                continue
+            extra_m = extra_env.get("metrics") or {}
+            merged_any = False
+            same_curr = (
+                not extra_env.get("currency")
+                or not env.get("currency")
+                or str(extra_env.get("currency")).upper() == str(env.get("currency")).upper()
+            )
+            abs_keys = {"revenue", "net_profit", "ocf", "fcf", "interest_debt"}
+            for k in METRIC_KEYS:
+                if env["metrics"].get(k) is None and extra_m.get(k) is not None:
+                    if k in abs_keys and not same_curr:
+                        continue
+                    env["metrics"][k] = extra_m[k]
+                    env["missing"].pop(k, None)
+                    merged_any = True
+            if (env["metrics"].get("cash_conversion_ratio") is None
+                    and env["metrics"].get("ocf") is not None
+                    and env["metrics"].get("net_profit") not in (None, 0)):
+                env["metrics"]["cash_conversion_ratio"] = round(
+                    env["metrics"]["ocf"] / env["metrics"]["net_profit"], 4
+                )
+                env["missing"].pop("cash_conversion_ratio", None)
+                merged_any = True
+            if merged_any:
+                esrc = extra_env.get("source") or extra_name
+                if esrc and esrc not in (env.get("source") or ""):
+                    env["source"] = f"{env['source']}+{esrc}"
+                env["missing"] = {}
+                _fill_missing(env)
+
     env["fetched_at"] = datetime.now().isoformat()
     return env
 

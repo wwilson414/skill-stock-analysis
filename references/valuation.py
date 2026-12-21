@@ -60,11 +60,12 @@ PERIOD_TYPES = ("ttm", "annual", "dynamic", "forward", "mixed")
 _MARKET_CURRENCY = {"cn_a": "CNY", "cn_hk": "HKD", "us": "USD"}
 
 # Optional remote enrichment order when fetch_extra=True (cheapest / richest
-# multi-metric source first; realtime already covers O-1 Tencent PE/PB).
+# multi-metric source first; akshare supplies 3Y historical PE/PB series across
+# A-share, HK, and US via Baidu Gushitong).
 _VALUATION_EXTRA_CHAIN = {
     "cn_a": ("yfinance", "akshare"),
-    "cn_hk": ("yfinance",),
-    "us": ("yfinance",),
+    "cn_hk": ("yfinance", "akshare"),
+    "us": ("yfinance", "akshare"),
 }
 
 # Transparent absolute multiple thresholds: (low_max, reasonable_max,
@@ -396,17 +397,33 @@ def _val_yfinance(market: str, code: str, env: dict) -> bool:
 
 
 def _val_akshare_a(market: str, code: str, env: dict) -> bool:
-    """Enrich A-share valuation (+ historical PE/PB series) via akshare."""
-    if market != "cn_a":
-        return False
+    """Enrich valuation (+ 3Y historical PE/PB series) via akshare across A/HK/US."""
     import akshare as ak
-    if hasattr(ak, "stock_a_indicator_lg"):
-        return _val_akshare_lg(ak, code, env)
-    if hasattr(ak, "stock_zh_valuation_baidu"):
-        return _val_akshare_baidu(ak, code, env)
-    raise AttributeError(
-        "akshare has neither stock_a_indicator_lg nor stock_zh_valuation_baidu"
-    )
+    if market == "cn_a":
+        if hasattr(ak, "stock_a_indicator_lg"):
+            return _val_akshare_lg(ak, code, env)
+        if hasattr(ak, "stock_zh_valuation_baidu"):
+            return _val_akshare_baidu(
+                ak, code, env, fn_name="stock_zh_valuation_baidu", symbol=str(code)
+            )
+        raise AttributeError(
+            "akshare has neither stock_a_indicator_lg nor stock_zh_valuation_baidu"
+        )
+    if market == "cn_hk":
+        if hasattr(ak, "stock_hk_valuation_baidu"):
+            sym = f"{int(code):05d}" if str(code).isdigit() else str(code)
+            return _val_akshare_baidu(
+                ak, code, env, fn_name="stock_hk_valuation_baidu", symbol=sym
+            )
+        return False
+    if market == "us":
+        if hasattr(ak, "stock_us_valuation_baidu"):
+            return _val_akshare_baidu(
+                ak, code, env, fn_name="stock_us_valuation_baidu",
+                symbol=str(code).upper(),
+            )
+        return False
+    return False
 
 
 def _val_akshare_lg(ak, code: str, env: dict) -> bool:
@@ -454,11 +471,9 @@ def _val_akshare_lg(ak, code: str, env: dict) -> bool:
     return filled
 
 
-def _fetch_baidu_series(ak, code: str, indicator: str, period: str = "近三年"):
-    """Fetch [(date_str, float_value), ...] from ak.stock_zh_valuation_baidu."""
-    df = ak.stock_zh_valuation_baidu(
-        symbol=str(code), indicator=indicator, period=period
-    )
+def _fetch_baidu_series(fn, symbol: str, indicator: str, period: str = "近三年"):
+    """Fetch [(date_str, float_value), ...] from a Baidu valuation endpoint."""
+    df = fn(symbol=str(symbol), indicator=indicator, period=period)
     if df is None or df.empty:
         return []
     date_col = "date" if "date" in df.columns else df.columns[0]
@@ -471,8 +486,12 @@ def _fetch_baidu_series(ak, code: str, indicator: str, period: str = "近三年"
     return rows
 
 
-def _val_akshare_baidu(ak, code: str, env: dict) -> bool:
-    """Enrich A-share spot multiples and 3Y historical series via Baidu Gushitong."""
+def _val_akshare_baidu(ak, code: str, env: dict,
+                       fn_name: str = "stock_zh_valuation_baidu",
+                       symbol: str = None) -> bool:
+    """Enrich spot multiples and 3Y historical PE/PB series via Baidu Gushitong."""
+    fn = getattr(ak, fn_name)
+    sym = symbol if symbol is not None else str(code)
     errors = []
     series_map = {}
     queries = [("市盈率(TTM)", "近三年"), ("市净率", "近三年")]
@@ -481,7 +500,7 @@ def _val_akshare_baidu(ak, code: str, env: dict) -> bool:
 
     for indicator, period in queries:
         try:
-            series_map[indicator] = _fetch_baidu_series(ak, code, indicator, period)
+            series_map[indicator] = _fetch_baidu_series(fn, sym, indicator, period)
         except Exception as e:
             errors.append(e)
             series_map[indicator] = []

@@ -467,6 +467,37 @@ def test_fetch_valuation_extra_akshare_baidu_fallback_when_lg_absent(monkeypatch
     assert a["valuation_range"]["method"] == "historical_multiple_iqr"
 
 
+def test_fetch_valuation_extra_hk_and_us_baidu_history(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("yfinance skipped")
+
+    monkeypatch.setitem(val._EXTRA_FETCHERS, "yfinance", boom)
+    seen = []
+
+    def fake_baidu(symbol, indicator, period="近三年"):
+        seen.append((symbol, indicator))
+        return pd.DataFrame({
+            "date": ["2025-01-02", "2025-01-03", "2025-01-06",
+                     "2025-01-07", "2025-01-08", "2025-01-09"],
+            "value": [14.0, 15.0, 16.0, 17.0, 18.0, 16.0],
+        })
+
+    fake_ak = types.ModuleType("akshare")
+    fake_ak.stock_hk_valuation_baidu = fake_baidu
+    fake_ak.stock_us_valuation_baidu = fake_baidu
+    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
+
+    v_hk = val.fetch_valuation("cn_hk", "700", realtime={"price": 400.0},
+                               fetch_extra=True)
+    assert v_hk["historical"] is not None
+    assert ("00700", "市盈率(TTM)") in seen
+
+    v_us = val.fetch_valuation("us", "aapl", realtime={"price": 200.0},
+                               fetch_extra=True)
+    assert v_us["historical"] is not None
+    assert ("AAPL", "市盈率(TTM)") in seen
+
+
 def test_fetch_valuation_extra_akshare_fallback_with_history(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("yfinance blocked")
