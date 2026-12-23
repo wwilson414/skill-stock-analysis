@@ -43,11 +43,58 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mr_signal import compute_components
-from score_config import COMBO
+from score_config import COMBO, REGIME
 from stock_data_fetcher import calc_ma, calc_pullback_context
 
 PHASES = ("uptrend_pullback", "range_swing", "downtrend_decline")
+MARKET_REGIMES = ("bull", "sideways", "bear", "unknown")
 CONTEXT_KEYS = ("range_pos_pct", "chg_20d_pct", "off_high_pct", "dist_ma60_pct")
+
+
+def classify_market_regime(bench_closes) -> dict:
+    """O-14 / P0-2: classify market benchmark regime from trailing closes."""
+    warmup = int(REGIME.get("warmup_bars", 60))
+    if not bench_closes:
+        return {"regime": "unknown", "chg60": None, "dist_ma60": None}
+    closes = []
+    for item in bench_closes:
+        raw = item.get("close") if isinstance(item, dict) else item
+        val = _safe(raw, np.nan)
+        if np.isfinite(val) and val > 0:
+            closes.append(float(val))
+    if len(closes) <= warmup:
+        return {"regime": "unknown", "chg60": None, "dist_ma60": None}
+
+    cur = closes[-1]
+    prev60 = closes[-(warmup + 1)]
+    ma60 = sum(closes[-warmup:]) / float(warmup)
+    if prev60 <= 0 or ma60 <= 0:
+        return {"regime": "unknown", "chg60": None, "dist_ma60": None}
+
+    chg60 = (cur / prev60 - 1.0) * 100.0
+    dist_ma60 = (cur - ma60) / ma60 * 100.0
+    bull_min = float(REGIME.get("bull_chg60_min_pct", 5.0))
+    bear_max = float(REGIME.get("bear_chg60_max_pct", -5.0))
+    if chg60 > bull_min and dist_ma60 > 0:
+        regime = "bull"
+    elif chg60 < bear_max and dist_ma60 < 0:
+        regime = "bear"
+    else:
+        regime = "sideways"
+    return {
+        "regime": regime,
+        "chg60": round(chg60, 2),
+        "dist_ma60": round(dist_ma60, 2),
+    }
+
+
+def regime_weight_multiplier(phase: str, regime: str) -> float:
+    """O-14: look up 2D `phase × market_regime` position size multiplier."""
+    if not regime or regime in ("unknown", "warmup"):
+        return 1.0
+    table = REGIME.get("phase_regime_multipliers") or {}
+    phase_map = table.get(phase) or {}
+    return float(phase_map.get(regime, 1.0))
 
 
 def _safe(v, default=0.0):
@@ -79,7 +126,7 @@ def _obv20_series(ohlcv):
 
 
 def _assemble_combo(phase, ctx, comp, i, mom=None, mom_confirm_mode="score",
-                    obv20=None):
+                    obv20=None, market_regime="unknown"):
     """Assemble the combo signal dict for component bar i under `phase`.
 
     Pure function over pre-computed arrays (used by both entry points).
@@ -138,11 +185,18 @@ def _assemble_combo(phase, ctx, comp, i, mom=None, mom_confirm_mode="score",
     else:
         combo_score = weight * primary_score
 
+    reg = market_regime or "unknown"
+    reg_mult = regime_weight_multiplier(phase, reg)
+    eff_weight = round(float(weight) * reg_mult, 4)
+
     return {
         "phase": phase,
         "primary": primary,
         "primary_score": round(primary_score, 4),
         "weight": float(weight),
+        "market_regime": reg,
+        "regime_multiplier": round(reg_mult, 4),
+        "effective_weight": eff_weight,
         "secondary": secondary,
         "secondary_score": round(secondary_score, 4),
         "gates": gates,
@@ -160,13 +214,15 @@ def compute_combo_signal(ohlcv, mom_scores=None, bench_closes=None,
     ohlcv rows: {date, open, close, high, low, volume} (mr_signal format).
     mom_scores: optional array aligned to ohlcv with momentum total scores
     (e.g. score_total); used by the uptrend momentum_confirm gate.
-    bench_closes: reserved for future benchmark features (interface parity
-    with stock_data_fetcher), not consumed today.
+    bench_closes: optional benchmark closes (list of floats or {date, close}
+    dicts) used to classify `market_regime` and compute `effective_weight` (O-14).
     """
     closes = [b["close"] for b in ohlcv if b.get("close") is not None]
     if len(closes) < 25:
         return {"phase": "insufficient_data", "primary": None,
-                "primary_score": None, "weight": None, "secondary": None,
+                "primary_score": None, "weight": None,
+                "market_regime": "unknown", "regime_multiplier": None,
+                "effective_weight": None, "secondary": None,
                 "secondary_score": None, "gates": [], "gate_results": {},
                 "gate_blocked": True, "combo_score": None, "context": {}}
     last = len(ohlcv) - 1
@@ -176,11 +232,13 @@ def compute_combo_signal(ohlcv, mom_scores=None, bench_closes=None,
     mom = _mom_value(mom_scores, last)
     comp = compute_components(ohlcv)
     obv20 = _obv20_series(ohlcv) if mom_confirm_mode == "obv" else None
-    return _assemble_combo(phase, ctx, comp, last, mom, mom_confirm_mode, obv20)
+    reg_info = classify_market_regime(bench_closes)
+    return _assemble_combo(phase, ctx, comp, last, mom, mom_confirm_mode,
+                           obv20, market_regime=reg_info["regime"])
 
 
 def combo_signal_series(ohlcv, mom_scores=None, min_bars=None,
-                        mom_confirm_mode="score"):
+                        mom_confirm_mode="score", bench_closes=None):
     """Per-bar combo signals aligned to ohlcv (warmup bars are None).
 
     compute_components runs once over the whole series (no look-ahead);
@@ -205,6 +263,9 @@ def combo_signal_series(ohlcv, mom_scores=None, min_bars=None,
         ctx = calc_pullback_context(w_closes, ma)
         phase = ctx.get("phase", "range_swing")
         mom = _mom_value(mom_scores, i)
+        w_bench = bench_closes[:i + 1] if bench_closes else None
+        reg_info = classify_market_regime(w_bench)
         out.append(_assemble_combo(phase, ctx, comp, i, mom,
-                        mom_confirm_mode, obv20))
+                        mom_confirm_mode, obv20,
+                        market_regime=reg_info["regime"]))
     return out

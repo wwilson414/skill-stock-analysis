@@ -299,6 +299,7 @@ class TestRiskIntegration:
         stats = t.replay(sigs)
         assert stats["stop_loss_trades"] == 0
 
+
     def test_risk_blocked_when_over_phase_limit(self):
         """4th same-phase entry blocked by the 60% per-phase cap."""
         bars = self._flat_bars(60, drift=0.0)
@@ -347,3 +348,59 @@ class TestRiskIntegration:
         stats = t.replay(sigs)
         assert stats["entries"] == 2
         assert stats.get("risk_blocked", 0) == 0
+
+
+class TestO14AndO15PaperTrader:
+    def test_o14_regime_scaling_reduces_bear_allocation(self):
+        bars = [
+            {"date": "2026-01-01", "open": 100.0, "close": 100.0},
+            {"date": "2026-01-02", "open": 100.0, "close": 100.0},
+            {"date": "2026-01-03", "open": 110.0, "close": 110.0},
+            {"date": "2026-01-04", "open": 110.0, "close": 110.0},
+        ]
+        sig_bear = [{
+            "date": "2026-01-01", "code": "AAPL", "combo_signal": 1.0,
+            "combo_weight": 1.0, "market": "us", "phase": "uptrend_pullback",
+            "market_regime": "bear",
+        }]
+        t_off = PaperTrader({"AAPL": bars}, max_positions=5, hold=2,
+                            slippage_bp=0.0, use_regime_scaling=False)
+        t_on = PaperTrader({"AAPL": bars}, max_positions=5, hold=2,
+                           slippage_bp=0.0, use_regime_scaling=True)
+        s_off = t_off.replay(sig_bear)
+        s_on = t_on.replay(sig_bear)
+        assert s_off["trades"][0]["weight"] == pytest.approx(1.0)
+        assert s_on["trades"][0]["weight"] == pytest.approx(0.5)
+        assert s_on["trades"][0]["market_regime"] == "bear"
+        assert s_on["trades"][0]["regime_multiplier"] == pytest.approx(0.5)
+
+    def test_o15_atr_stop_avoids_premature_whipsaw_on_volatile_stock(self):
+        from paper_trader import evaluate_atr_neighborhood
+        bars = [
+            {"date": "2026-01-01", "open": 100.0, "close": 100.0, "high": 102.0, "low": 98.0},
+            {"date": "2026-01-02", "open": 100.0, "close": 96.0, "high": 101.0, "low": 95.5},
+            {"date": "2026-01-03", "open": 96.0, "close": 91.5, "high": 97.0, "low": 91.0},
+            {"date": "2026-01-04", "open": 92.0, "close": 91.0, "high": 93.0, "low": 91.5},
+            {"date": "2026-01-05", "open": 91.0, "close": 115.0, "high": 116.0, "low": 91.0},
+            {"date": "2026-01-06", "open": 115.0, "close": 118.0, "high": 119.0, "low": 114.0},
+        ]
+        sigs = [_signal("2026-01-01", code="NVDA", combo_weight=1.0, market="us")]
+        t_fixed = PaperTrader({"NVDA": bars}, max_positions=5, hold=4,
+                              slippage_bp=0.0, stop_mode="fixed")
+        t_atr = PaperTrader({"NVDA": bars}, max_positions=5, hold=4,
+                            slippage_bp=0.0, stop_mode="atr", atr_stop_mult=2.5)
+        s_fixed = t_fixed.replay(sigs)
+        s_atr = t_atr.replay(sigs)
+
+        assert s_fixed["stop_loss_trades"] == 1
+        assert s_fixed["total_ret"] < 0
+        assert s_atr["stop_loss_trades"] == 0
+        assert s_atr["total_ret"] > 0
+        assert s_atr["trades"][0]["stop_pct"] > 0.085
+
+        nb = evaluate_atr_neighborhood({"NVDA": bars}, sigs, mults=(2.0, 2.5, 3.0),
+                                       max_positions=5, hold=4, slippage_bp=0.0)
+        assert "baseline_fixed" in nb
+        assert len(nb["atr_neighborhood"]) == 3
+
+

@@ -51,6 +51,12 @@ REGIME = {
     "warmup_bars": 60,
     "bull_chg60_min_pct": 5.0,
     "bear_chg60_max_pct": -5.0,
+    # O-14: 2D position scaling (stock phase × market benchmark regime)
+    "phase_regime_multipliers": {
+        "uptrend_pullback": {"bull": 1.0, "sideways": 0.85, "bear": 0.50},
+        "range_swing": {"bull": 1.0, "sideways": 0.80, "bear": 0.40},
+        "downtrend_decline": {"bull": 1.0, "sideways": 0.70, "bear": 0.50},
+    },
 }
 COSTS = {                           # per-side, percent of notional
     "cn_a": (0.025, 0.075),         # 2.5bp comm + 5bp sell stamp
@@ -58,11 +64,15 @@ COSTS = {                           # per-side, percent of notional
     "us": (0.02, 0.02),
     "slippage_bp_default": 10.0,
 }
-RISK = {                            # P4-5: risk monitoring thresholds
+RISK = {                            # P4-5 & O-15: risk monitoring thresholds
     "max_per_stock": 0.20,          # single stock max 20% of portfolio
     "max_per_phase": 0.60,          # single phase max 60% of portfolio
-    "stop_loss_pct": 0.08,          # individual stock -8% stop-loss
+    "stop_loss_pct": 0.08,          # individual stock -8% fixed stop-loss
     "circuit_breaker_pct": 0.15,    # portfolio -15% from peak -> liquidate all
+    "atr_stop_mult": 2.5,           # O-15: default 2.5 × ATR14 adaptive stop
+    "atr_stop_min_pct": 0.05,       # O-15: floor (-5% minimum stop distance)
+    "atr_stop_max_pct": 0.14,       # O-15: ceiling (-14% maximum stop distance)
+    "atr_period": 14,               # O-15: trailing ATR window (bars)
 }
 FORWARD = {"days": [5, 10, 20]}
 CACHE_LIFESPAN_DAYS = 3

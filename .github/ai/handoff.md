@@ -27,7 +27,7 @@ decision_log: .github/ai/decisions.md
 - P0–P3 已完成；P4 全部完成，含 4-4c 样本外验收和遗留项闭环；§15 P1（O-1~O-6）全部完成。
 - 4-4c 最终结果：Sharpe **0.54**、max_dd **7.3%**、coverage **20.5%**；PF 目标已关闭，原因见 `decisions.md` D5。
 - §17 中 **N-01 ~ N-12 已全部落地**（统一输出/错误/数据质量契约、决策对象与技术硬闸门、长期视角技术例外、市场规则归一化、基本面、估值、九类四级风险分类、用户组合、investment thesis、结构化报告、端到端跨市场契约测试，以及文档/模板/意图路由与 MCP 边界收口）。
-- 测试基线：`pytest tests/ -q` → **395 passed**（Python 3.15.3 `.venv` 实跑全绿）。
+- 测试基线：`pytest tests/ -q` → **402 passed**（Python 3.15.3 `.venv` 实跑全绿）。
 
 ### 下一步
 
@@ -473,7 +473,7 @@ cd /home/wwei/workspace/skill-stock-analysis
 cat .github/ai/handoff.md .github/ai/decisions.md
 
 # 3. 验证环境
-python3 -m pytest tests/ -q          # 395 passed
+python3 -m pytest tests/ -q          # 402 passed
 python3 references/p0_backtest.py    # P0 全量（缓存 <2 min）
 
 # 4. P4 已收官（4/4 指标达成）；新版需求差异与后续任务见 §17：
@@ -570,10 +570,10 @@ python3 references/paper_trader.py --db reports/signals.db \
 
 | # | 优化 | 依据 |
 |---|---|---|
-| O-12 | 滚动 walk-forward：单窗口 OOS → Sharpe 分布 | §16.6 残留风险 #1；**所有后续研究的前置** |
+| O-12 ✅ | 滚动 walk-forward：单窗口 OOS → Sharpe 分布 | §16.6 残留风险 #1；**所有后续研究的前置**（`references/walk_forward.py` + `tests/test_walk_forward.py` 已实现，消除前置现金稀释，支持 `--compare-tuning` 与 `--compare-variants`） |
 | O-13 | 容量/冲击成本测试（按成交额上限建仓） | §16.6 残留风险 #2 |
-| O-14 | 个股 phase × 大盘 regime 二维仓位缩放 | P0-2 市场级标注基建已在 |
-| O-15 | ATR 倍数自适应止损（固定 -8% OOS 触发 14 笔、压低 PF） | 样本内做，目标邻域稳健而非网格选优 |
+| O-14 ✅ | 个股 phase × 大盘 regime 二维仓位缩放 | P0-2 市场级标注基建已在（`score_config.REGIME.phase_regime_multipliers`、`signal_combo.classify_market_regime`、`PaperTrader(..., use_regime_scaling=True)` 已实现） |
+| O-15 ✅ | ATR 倍数自适应止损（固定 -8% OOS 触发 14 笔、压低 PF） | 样本内做，目标邻域稳健而非网格选优（`RiskMonitor.effective_stop_loss_pct` 2.5×ATR14 限幅 `[-5%, -14%]`、`PaperTrader(..., stop_mode="atr")` 与 `evaluate_atr_neighborhood` 已实现） |
 | O-16 | 熔断压力测试（OOS 0 次触发，参数可能过松） | 用历史压力窗口验证 |
 | O-17 | 硬化链路单测（_ensure_reference_modules / fuyao 重试 / 新闻别名） | 96 项测试集中在研究层，链路层裸奔 |
 | O-18 | 小仓位实盘试点 | 全部验证为回放，未暴露真实成交摩擦 |
@@ -773,7 +773,7 @@ uptrend comp_vol net +0.051 / range comp_vol net +0.043。
 ## 17. 新版需求差异与后续任务（当前 backlog，2026-09-17）
 
 > 本节以 2026-09-17 的 `docs/requirement.md` 与 `docs/SKILL.md` 为基准。
-> **当前进度**：`N-01` ~ `N-12`（全部 P0、P1 与 P2 项）及 E-1/E-2/E-3/O-10 实盘增强已全部实现并验证；当前测试基线 `pytest tests/ -q` → **395 passed**。
+> **当前进度**：`N-01` ~ `N-12`（全部 P0、P1 与 P2 项）及 E-1/E-2/E-3/O-10/O-12/O-14/O-15 已全部实现并验证；当前测试基线 `pytest tests/ -q` → **402 passed**。
 
 ### 17.1 已确认落地的能力边界
 

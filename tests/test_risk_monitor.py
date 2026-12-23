@@ -214,3 +214,17 @@ class TestEodReport:
         assert report["phase_exposure"] == {}
         assert report["stock_exposure"] == {}
         assert report["alerts"] == []
+
+
+class TestO15AtrAdaptiveStopLoss:
+    def test_atr_stop_pct_scales_and_clamps_to_corridor(self):
+        mon = RiskMonitor(atr_stop_mult=2.5, atr_stop_min_pct=0.05, atr_stop_max_pct=0.14)
+        assert mon.effective_stop_loss_pct(100.0) == pytest.approx(0.08)
+        assert mon.effective_stop_loss_pct(100.0, atr=4.0) == pytest.approx(0.10)
+        assert mon.stop_loss_level(100.0, atr=4.0) == pytest.approx(90.0)
+        assert mon.check_stop_loss("VOL", 100.0, 91.5, atr=4.0) is False
+        assert mon.check_stop_loss("VOL", 100.0, 89.5, atr=4.0) is True
+        assert mon.effective_stop_loss_pct(100.0, atr=1.0) == pytest.approx(0.05)
+        assert mon.effective_stop_loss_pct(100.0, atr=8.0) == pytest.approx(0.14)
+        assert mon.effective_stop_loss_pct(100.0, atr_pct=3.6) == pytest.approx(0.09)
+

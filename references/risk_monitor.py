@@ -54,12 +54,20 @@ class RiskMonitor:
     """
 
     def __init__(self, max_per_stock=None, max_per_phase=None,
-                 stop_loss_pct=None, circuit_breaker_pct=None):
+                 stop_loss_pct=None, circuit_breaker_pct=None,
+                 atr_stop_mult=None, atr_stop_min_pct=None,
+                 atr_stop_max_pct=None):
         self.max_per_stock = max_per_stock if max_per_stock is not None else RISK["max_per_stock"]
         self.max_per_phase = max_per_phase if max_per_phase is not None else RISK["max_per_phase"]
         self.stop_loss_pct = stop_loss_pct if stop_loss_pct is not None else RISK["stop_loss_pct"]
         self.circuit_breaker_pct = (circuit_breaker_pct if circuit_breaker_pct is not None
                                     else RISK["circuit_breaker_pct"])
+        self.atr_stop_mult = (atr_stop_mult if atr_stop_mult is not None
+                              else RISK.get("atr_stop_mult", 2.5))
+        self.atr_stop_min_pct = (atr_stop_min_pct if atr_stop_min_pct is not None
+                                 else RISK.get("atr_stop_min_pct", 0.05))
+        self.atr_stop_max_pct = (atr_stop_max_pct if atr_stop_max_pct is not None
+                                 else RISK.get("atr_stop_max_pct", 0.14))
 
     # ------------------------------------------------------------------
     # entry gate
@@ -109,19 +117,48 @@ class RiskMonitor:
         return True, "ok"
 
     # ------------------------------------------------------------------
-    # stop-loss
+    # stop-loss (fixed -8% default + O-15 ATR-adaptive option)
     # ------------------------------------------------------------------
+    def effective_stop_loss_pct(self, entry_price: float = None,
+                                atr: float = None,
+                                atr_pct: float = None) -> float:
+        """O-15: resolve fractional stop-loss distance for a position.
+
+        - When neither `atr` nor `atr_pct` is provided (or invalid), returns
+          the fixed `self.stop_loss_pct` (default 0.08).
+        - When `atr` (in price units, with `entry_price > 0`) or `atr_pct`
+          (fraction e.g. 0.035, or percent e.g. 3.5 -> auto-normalized) is
+          provided, computes `self.atr_stop_mult * atr_frac` clamped to
+          `[self.atr_stop_min_pct, self.atr_stop_max_pct]`.
+        """
+        atr_frac = None
+        if atr is not None and entry_price is not None and entry_price > 0 and atr > 0:
+            atr_frac = float(atr) / float(entry_price)
+        elif atr_pct is not None and atr_pct > 0:
+            raw = float(atr_pct)
+            atr_frac = raw / 100.0 if raw > 0.5 else raw
+        if atr_frac is None or self.atr_stop_mult is None or self.atr_stop_mult <= 0:
+            return float(self.stop_loss_pct)
+        scaled = float(self.atr_stop_mult) * atr_frac
+        clamped = max(float(self.atr_stop_min_pct),
+                      min(float(self.atr_stop_max_pct), scaled))
+        return round(clamped, 6)
+
     def check_stop_loss(self, code: str, entry_price: float,
-                        current_price: float) -> bool:
-        """True if a position has lost more than stop_loss_pct from entry."""
+                        current_price: float, atr: float = None,
+                        atr_pct: float = None) -> bool:
+        """True if a position has lost >= effective stop-loss distance from entry."""
         if entry_price <= 0:
             return False
         loss = (entry_price - current_price) / entry_price
-        return loss >= self.stop_loss_pct
+        eff_pct = self.effective_stop_loss_pct(entry_price, atr=atr, atr_pct=atr_pct)
+        return loss >= eff_pct - 1e-12
 
-    def stop_loss_level(self, entry_price: float) -> float:
+    def stop_loss_level(self, entry_price: float, atr: float = None,
+                        atr_pct: float = None) -> float:
         """Absolute price level that triggers stop-loss."""
-        return entry_price * (1 - self.stop_loss_pct)
+        eff_pct = self.effective_stop_loss_pct(entry_price, atr=atr, atr_pct=atr_pct)
+        return entry_price * (1.0 - eff_pct)
 
     # ------------------------------------------------------------------
     # circuit breaker
@@ -184,11 +221,17 @@ class RiskMonitor:
         for code, pos in positions.items():
             ep = pos.get("entry_price")
             cp = pos.get("current_price")
-            if ep and cp and self.check_stop_loss(code, ep, cp):
+            p_atr = pos.get("atr")
+            p_atr_pct = pos.get("atr_pct")
+            if ep and cp and self.check_stop_loss(code, ep, cp,
+                                                  atr=p_atr, atr_pct=p_atr_pct):
                 loss = (ep - cp) / ep
                 stop_alerts.append({
                     "code": code, "entry_price": ep,
                     "current_price": cp, "loss_pct": round(loss, 4),
+                    "stop_threshold_pct": round(
+                        self.effective_stop_loss_pct(ep, atr=p_atr, atr_pct=p_atr_pct), 4
+                    ),
                 })
                 alerts.append(f"STOP-LOSS {code}: -{loss:.1%}")
 

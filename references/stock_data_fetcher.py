@@ -4153,7 +4153,8 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False,
             from signal_combo import compute_combo_signal
         mom_scores = [None] * len(valid_bars)
         mom_scores[-1] = score.get("total") if score else None
-        combo = compute_combo_signal(valid_bars, mom_scores=mom_scores)
+        combo = compute_combo_signal(valid_bars, mom_scores=mom_scores,
+                                     bench_closes=bench)
     except Exception as e:
         _log(f"[{code}] combo signal failed: {e}")
 

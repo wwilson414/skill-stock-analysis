@@ -117,3 +117,29 @@ def test_combo_series_aligned_and_no_lookahead():
     # 0..i 的数据只影响 bar i：前半段不能看到尾部信息
     assert ser[70]["phase"] in ("uptrend_pullback", "range_swing",
                                 "downtrend_decline")
+
+
+def test_o14_market_regime_classification_and_2d_scaling():
+    from signal_combo import classify_market_regime, regime_weight_multiplier
+
+    assert classify_market_regime(None)["regime"] == "unknown"
+    assert classify_market_regime([100.0] * 30)["regime"] == "unknown"
+
+    bull_bench = _seg(70, 100.0, 115.0)
+    bear_bench = _seg(70, 115.0, 95.0)
+    flat_bench = [100.0] * 70
+
+    assert classify_market_regime(bull_bench)["regime"] == "bull"
+    assert classify_market_regime(bear_bench)["regime"] == "bear"
+    assert classify_market_regime(flat_bench)["regime"] == "sideways"
+
+    assert regime_weight_multiplier("uptrend_pullback", "bull") == pytest.approx(1.0)
+    assert regime_weight_multiplier("uptrend_pullback", "sideways") == pytest.approx(0.85)
+    assert regime_weight_multiplier("uptrend_pullback", "bear") == pytest.approx(0.50)
+    assert regime_weight_multiplier("range_swing", "bear") == pytest.approx(0.40)
+
+    out_bear = compute_combo_signal(UP_OHLCV, bench_closes=bear_bench)
+    assert out_bear["weight"] == 1.0  # 1D phase weight preserved
+    assert out_bear["market_regime"] == "bear"
+    assert out_bear["regime_multiplier"] == pytest.approx(0.50)
+    assert out_bear["effective_weight"] == pytest.approx(0.50)

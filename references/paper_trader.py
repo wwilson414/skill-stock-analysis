@@ -44,7 +44,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from score_config import COSTS, RISK
+from score_config import COSTS, REGIME, RISK
 from risk_monitor import RiskMonitor
 from store import Store
 
@@ -103,19 +103,71 @@ def _profit_factor(rets: list) -> float:
     return round(avg_win / abs(avg_loss), 3)
 
 
+def _compute_atr_by_date(bars: list, period: int = None) -> dict:
+    """O-15: compute no-lookahead trailing ATR per date for a bar series.
+
+    Uses standard True Range `max(high - low, |high - prev_close|, |low - prev_close|)`
+    (falling back to `|close - open|` and `|close - prev_close|` when `high`/`low`
+    are omitted in synthetic fixtures). Returns `{date: trailing_atr}`.
+    """
+    window = int(period or RISK.get("atr_period", 14))
+    if not bars:
+        return {}
+    trs = []
+    out = {}
+    prev_c = None
+    for b in bars:
+        d = b.get("date")
+        c = b.get("close")
+        o = b.get("open", c)
+        h = b.get("high", max(o, c) if (o is not None and c is not None) else c)
+        lo = b.get("low", min(o, c) if (o is not None and c is not None) else c)
+        if c is None or h is None or lo is None:
+            continue
+        if prev_c is not None and prev_c > 0:
+            tr = max(float(h) - float(lo),
+                     abs(float(h) - float(prev_c)),
+                     abs(float(lo) - float(prev_c)))
+        else:
+            tr = max(float(h) - float(lo), abs(float(c) - float(o or c)))
+        trs.append(tr)
+        prev_c = float(c)
+        if d:
+            sub = trs[-window:]
+            out[d] = sum(sub) / len(sub)
+    return out
+
+
+def _regime_multiplier(phase: str, regime: str) -> float:
+    """O-14: look up 2D `phase × market_regime` position size multiplier."""
+    if not regime or regime in ("unknown", "warmup"):
+        return 1.0
+    table = REGIME.get("phase_regime_multipliers") or {}
+    return float((table.get(phase) or {}).get(regime, 1.0))
+
+
 class PaperTrader:
     """Daily-loop replay engine over {code: [bars]} prices + combo signals."""
 
     def __init__(self, prices: dict, max_positions: int = 5, hold: int = 20,
                  slippage_bp: float = 10.0, store: Store = None,
                  persist: bool = False, use_risk: bool = True,
-                 stop_loss_pct: float = None):
+                 stop_loss_pct: float = None,
+                 stop_mode: str = "fixed",
+                 atr_stop_mult: float = None,
+                 atr_stop_min_pct: float = None,
+                 atr_stop_max_pct: float = None,
+                 use_regime_scaling: bool = False,
+                 market_regimes: dict = None):
         """prices: {code: [ {date, open, close, ...}, ... ]} chronological.
 
         use_risk=True (default) enables RiskMonitor gates inside replay():
-        per-stock/per-phase entry limits, per-stock stop-loss (default -8%,
-        overridable via stop_loss_pct for in-sample tuning), and the
-        -15% portfolio circuit breaker. Set False to reproduce legacy runs.
+        per-stock/per-phase entry limits, per-stock stop-loss (default -8% in
+        `stop_mode="fixed"`, or `atr_stop_mult × ATR14` clamped to
+        `[atr_stop_min_pct, atr_stop_max_pct]` in `stop_mode="atr"`, O-15),
+        and the -15% portfolio circuit breaker.
+        use_regime_scaling=True (O-14) scales `combo_weight` by the 2D
+        `phase × market_regime` table from `score_config.REGIME`.
         """
         self.prices = prices
         self.max_positions = max_positions
@@ -124,11 +176,25 @@ class PaperTrader:
         self.store = store if persist else None
         self.persist = persist
         self.use_risk = use_risk
-        self.risk = (RiskMonitor(stop_loss_pct=stop_loss_pct)
-                     if use_risk else None)
-        # per-code date -> bar index and trading calendar (union of codes)
+        self.stop_mode = (stop_mode or "fixed").lower()
+        self.use_regime_scaling = bool(use_regime_scaling)
+        self.market_regimes = market_regimes or {}
+        self.risk = (
+            RiskMonitor(
+                stop_loss_pct=stop_loss_pct,
+                atr_stop_mult=atr_stop_mult,
+                atr_stop_min_pct=atr_stop_min_pct,
+                atr_stop_max_pct=atr_stop_max_pct,
+            )
+            if use_risk else None
+        )
+        # per-code date -> bar index, trailing ATR (O-15), and trading calendar
         self.px = {code: {b["date"]: b for b in bars if b.get("date")}
                    for code, bars in prices.items()}
+        self.atr_by_code = (
+            {code: _compute_atr_by_date(bars) for code, bars in prices.items()}
+            if self.stop_mode == "atr" else {}
+        )
         cal = set()
         for p in self.px.values():
             cal.update(p.keys())
@@ -150,21 +216,67 @@ class PaperTrader:
         exit_eff = cur * (1 - self.slip)
         return exit_eff / entry_eff * (1 - pos["fee_total"] / 100.0)
 
-    def _open_position(self, code, sig, bar, prev_close, d):
+    def _resolve_regime_and_weight(self, sig: dict, signal_date: str) -> tuple:
+        """Resolve `(effective_weight, market_regime, regime_multiplier)` for *sig*."""
+        base_weight = sig.get("combo_weight") or 1.0
+        reg = sig.get("market_regime")
+        if not reg and self.market_regimes:
+            mkt = sig.get("market")
+            code = sig.get("code")
+            if isinstance(self.market_regimes.get(mkt), dict):
+                reg = self.market_regimes[mkt].get(signal_date)
+            elif isinstance(self.market_regimes.get(code), dict):
+                reg = self.market_regimes[code].get(signal_date)
+            else:
+                reg = self.market_regimes.get(signal_date)
+        if isinstance(reg, dict):
+            reg = reg.get("regime")
+        reg = reg or "unknown"
+        if not self.use_regime_scaling:
+            return float(base_weight), reg, 1.0
+        mult = _regime_multiplier(sig.get("phase"), reg)
+        return round(float(base_weight) * mult, 4), reg, mult
+
+    def _open_position(self, code, sig, bar, prev_close, d, signal_date=None):
         fee_b, fee_s = self._costs(sig.get("market"))
-        weight = sig.get("combo_weight") or 1.0
+        weight, reg, reg_mult = self._resolve_regime_and_weight(
+            sig, signal_date or d
+        )
         alloc = (1.0 / self.max_positions) * weight
+        entry_px = bar["open"]
+        entry_atr = None
+        stop_pct = self.risk.stop_loss_pct if self.risk is not None else None
+        stop_px = (
+            self.risk.stop_loss_level(entry_px) if self.risk is not None else None
+        )
+        if self.stop_mode == "atr" and self.risk is not None:
+            atr_map = self.atr_by_code.get(code) or {}
+            entry_atr = (
+                sig.get("atr")
+                or atr_map.get(signal_date)
+                or atr_map.get(d)
+            )
+            stop_pct = self.risk.effective_stop_loss_pct(
+                entry_px, atr=entry_atr, atr_pct=sig.get("atr_pct")
+            )
+            stop_px = self.risk.stop_loss_level(
+                entry_px, atr=entry_atr, atr_pct=sig.get("atr_pct")
+            )
         pos = {
-            "code": code, "entry_date": d, "entry_px": bar["open"],
+            "code": code, "entry_date": d, "entry_px": entry_px,
             "alloc": alloc, "weight": weight, "market": sig.get("market"),
+            "market_regime": reg, "regime_multiplier": reg_mult,
+            "entry_atr": round(entry_atr, 4) if entry_atr is not None else None,
+            "stop_pct": round(stop_pct, 4) if stop_pct is not None else None,
+            "stop_px": stop_px,
             "fee_total": fee_b + fee_s, "exit_due": self.date_idx[d] + self.hold,
-            "rolls": 0, "last_close": bar["open"], "cur_close": None,
+            "rolls": 0, "last_close": entry_px, "cur_close": None,
             "phase": sig.get("phase"), "combo_signal": sig.get("combo_signal"),
             "trade_id": None,
         }
         if self.store is not None:
             pos["trade_id"] = self.store.save_trade(
-                d, code, "BUY", bar["open"], round(alloc, 6))
+                d, code, "BUY", entry_px, round(alloc, 6))
         return pos
 
     def _close_position(self, pos, exit_px, d, stats, reason="hold"):
@@ -174,14 +286,20 @@ class PaperTrader:
             * (1 - pos["fee_total"] / 100.0)
         pnl = proceeds - pos["alloc"]
         ret_pct = (proceeds / pos["alloc"] - 1.0) * 100.0
-        stats["trades"].append({
+        trade_rec = {
             "code": pos["code"], "entry_date": pos["entry_date"],
             "exit_date": d, "entry_px": round(pos["entry_px"], 4),
             "exit_px": round(exit_px, 4), "weight": pos["weight"],
             "ret_pct": round(ret_pct, 3), "pnl": round(pnl, 6),
             "rolls": pos["rolls"], "phase": pos["phase"],
             "exit_reason": reason,
-        })
+        }
+        if self.use_regime_scaling:
+            trade_rec["market_regime"] = pos.get("market_regime")
+            trade_rec["regime_multiplier"] = pos.get("regime_multiplier")
+        if self.stop_mode == "atr":
+            trade_rec["stop_pct"] = pos.get("stop_pct")
+        stats["trades"].append(trade_rec)
         if self.store is not None and pos.get("trade_id"):
             self.store.close_trade(pos["trade_id"], round(pnl, 6))
         return proceeds
@@ -258,14 +376,17 @@ class PaperTrader:
                 cash += proceeds
                 del positions[code]
 
-            # 1b) stop-loss: position whose last known close is -8% vs entry
-            # is force-close today (at today's close if available).
+            # 1b) stop-loss: position whose last known close is at/below its
+            # stop level (-8% fixed or O-15 ATR-adaptive) is force-closed today.
             if self.use_risk and self.risk is not None:
                 for code in list(positions):
                     pos = positions[code]
-                    if pos.get("last_close") and \
-                            pos["last_close"] <= self.risk.stop_loss_level(
-                                pos["entry_px"]):
+                    stop_lvl = (
+                        pos.get("stop_px")
+                        if pos.get("stop_px") is not None
+                        else self.risk.stop_loss_level(pos["entry_px"])
+                    )
+                    if pos.get("last_close") and pos["last_close"] <= stop_lvl:
                         bar = self.px.get(code, {}).get(d)
                         px = bar["close"] if bar and bar.get("close") \
                             else pos["last_close"]
@@ -284,7 +405,7 @@ class PaperTrader:
                     code = s["code"]
                     if code in positions:
                         continue
-                    weight = s.get("combo_weight") or 1.0
+                    weight, _reg, _rmult = self._resolve_regime_and_weight(s, yday)
                     alloc = unit * weight
                     if cash < alloc:
                         stats["no_fill"] += 1
@@ -308,7 +429,9 @@ class PaperTrader:
                         if not allowed:
                             stats["risk_blocked"] += 1
                             continue
-                    pos = self._open_position(code, s, bar, prev_close, d)
+                    pos = self._open_position(
+                        code, s, bar, prev_close, d, signal_date=yday
+                    )
                     positions[code] = pos
                     cash -= alloc
                     stats["entries"] += 1
@@ -406,6 +529,70 @@ def _load_prices(codes: list, days: int, use_cache: bool = True) -> dict:
     return prices
 
 
+def evaluate_atr_neighborhood(
+    prices: dict,
+    signals: list,
+    mults: tuple = (2.0, 2.5, 3.0),
+    max_positions: int = 5,
+    hold: int = 20,
+    slippage_bp: float = 10.0,
+) -> dict:
+    """O-15: evaluate ATR stop-loss neighborhood robustness vs fixed -8% baseline.
+
+    Per D9 & O-15 rules, an ATR stop is neighborhood-robust when all multipliers
+    in `mults` (e.g. 2.0x, 2.5x, 3.0x) keep `max_dd < 0.30` and maintain a stable
+    Sharpe / profit_factor profile without relying on a single knife-edge point.
+    """
+    base_trader = PaperTrader(
+        prices, max_positions=max_positions, hold=hold,
+        slippage_bp=slippage_bp, stop_mode="fixed",
+    )
+    base_stats = base_trader.replay(signals)
+    baseline = {
+        "stop_mode": "fixed",
+        "stop_loss_pct": RISK["stop_loss_pct"],
+        "sharpe": base_stats.get("sharpe"),
+        "annual_ret": base_stats.get("annual_ret"),
+        "total_ret": base_stats.get("total_ret"),
+        "max_dd": base_stats.get("max_dd"),
+        "profit_factor": base_stats.get("profit_factor"),
+        "stop_loss_trades": base_stats.get("stop_loss_trades"),
+        "n_trades": base_stats.get("n_trades"),
+    }
+
+    neighborhood = []
+    for m in mults:
+        t_atr = PaperTrader(
+            prices, max_positions=max_positions, hold=hold,
+            slippage_bp=slippage_bp, stop_mode="atr", atr_stop_mult=float(m),
+        )
+        st = t_atr.replay(signals)
+        neighborhood.append({
+            "atr_stop_mult": float(m),
+            "sharpe": st.get("sharpe"),
+            "annual_ret": st.get("annual_ret"),
+            "total_ret": st.get("total_ret"),
+            "max_dd": st.get("max_dd"),
+            "profit_factor": st.get("profit_factor"),
+            "stop_loss_trades": st.get("stop_loss_trades"),
+            "n_trades": st.get("n_trades"),
+        })
+
+    sharpes = [r["sharpe"] for r in neighborhood if r.get("sharpe") is not None]
+    dds = [r["max_dd"] for r in neighborhood if r.get("max_dd") is not None]
+    all_dd_ok = bool(dds) and all(d < 0.30 for d in dds)
+    all_positive = bool(sharpes) and all(s > 0.0 for s in sharpes)
+    spread = (max(sharpes) - min(sharpes)) if len(sharpes) >= 2 else 0.0
+    return {
+        "baseline_fixed": baseline,
+        "atr_neighborhood": neighborhood,
+        "neighborhood_robust": bool(all_dd_ok and all_positive),
+        "sharpe_min": round(min(sharpes), 3) if sharpes else None,
+        "sharpe_max": round(max(sharpes), 3) if sharpes else None,
+        "sharpe_spread": round(spread, 3),
+    }
+
+
 def _demo():
     """Synthetic replay smoke: 2 stocks, 60 bars, exercises the full loop."""
     def bars(code, px0, drift, limit_day=None):
@@ -461,6 +648,12 @@ def main():
     ap.add_argument("--slippage-bp", type=float, default=10.0)
     ap.add_argument("--stop-loss-pct", type=float, default=None,
                     help="override RISK.stop_loss_pct (tuning, in-sample only)")
+    ap.add_argument("--stop-mode", choices=["fixed", "atr"], default="fixed",
+                    help="O-15 stop-loss mode: fixed (-8%%) or atr (atr_mult * ATR14)")
+    ap.add_argument("--atr-mult", type=float, default=None,
+                    help="O-15 ATR stop multiplier (default from score_config.RISK: 2.5)")
+    ap.add_argument("--regime-scaling", action="store_true",
+                    help="O-14 scale position size by 2D (stock phase x market regime)")
     ap.add_argument("--min-signal", type=float, default=0.0,
                     help="drop signals with combo_signal < this (tuning)")
     ap.add_argument("--days", type=int, default=900,
@@ -498,7 +691,10 @@ def main():
         trader = PaperTrader(prices, max_positions=args.max_positions,
                              hold=args.hold, slippage_bp=args.slippage_bp,
                              store=store, persist=args.persist,
-                             stop_loss_pct=args.stop_loss_pct)
+                             stop_loss_pct=args.stop_loss_pct,
+                             stop_mode=args.stop_mode,
+                             atr_stop_mult=args.atr_mult,
+                             use_regime_scaling=args.regime_scaling)
         stats = trader.replay(signals)
     finally:
         if store is not None:
