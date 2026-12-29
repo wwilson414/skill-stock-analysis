@@ -263,9 +263,8 @@ def test_growth_guards_zero_base():
 # ============================================================
 
 def test_akshare_a_share_row_mapping(monkeypatch):
-    import akshare as ak
-    monkeypatch.setattr(
-        ak, "stock_financial_analysis_indicator",
+    fake_ak = types.ModuleType("akshare")
+    fake_ak.stock_financial_analysis_indicator = (
         lambda symbol, start_year: pd.DataFrame([
             {"日期": "2023-12-31", "净资产收益率(%)": 22.0,
              "销售毛利率(%)": 91.0, "销售净利率(%)": 52.0,
@@ -275,7 +274,9 @@ def test_akshare_a_share_row_mapping(monkeypatch):
              "销售毛利率(%)": 91.5, "销售净利率(%)": 53.0,
              "营业收入增长率(%)": 15.5, "净利润增长率(%)": 15.0,
              "资产负债率(%)": 24.0, "流动比率": 3.8},
-        ]))
+        ])
+    )
+    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
 
     env = fnd._fund_akshare_a("600519", fnd._envelope("cn_a", "600519"))
     m = env["metrics"]
@@ -510,14 +511,15 @@ def test_fetch_fundamentals_enrich_missing_merges_secondary_source(monkeypatch):
 
 
 def test_akshare_sina_cash_conversion_ratio_mapping(monkeypatch):
-    import akshare as ak
-    monkeypatch.setattr(
-        ak, "stock_financial_analysis_indicator",
+    fake_ak = types.ModuleType("akshare")
+    fake_ak.stock_financial_analysis_indicator = (
         lambda symbol, start_year: pd.DataFrame([
             {"日期": "2025-12-31", "净资产收益率(%)": 22.0,
              "主营业务利润率(%)": 26.5, "销售净利率(%)": 9.8,
              "经营现金净流量与净利润的比率(%)": 115.0},
-        ]))
+        ])
+    )
+    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
     env = fnd._fund_akshare_a("002032", fnd._envelope("cn_a", "002032"))
     assert env["metrics"]["gross_margin_pct"] == pytest.approx(26.5)
     assert env["metrics"]["cash_conversion_ratio"] == pytest.approx(1.15)

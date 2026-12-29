@@ -26,6 +26,8 @@ Environment variables (optional, for enhanced data):
     SERPAPI_KEY       - SerpAPI key (100 free calls/month)
 """
 
+from __future__ import annotations
+
 import os
 import sys
 import json

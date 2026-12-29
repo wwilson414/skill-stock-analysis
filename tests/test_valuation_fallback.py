@@ -6,6 +6,9 @@ pe_ratio / pb_ratio are enriched from the market-specific fallback chain
 (single-code Tencent quote → akshare spot → efinance base info → yfinance),
 so the dashboard never shows N/A for P/E and P/B.
 """
+import sys
+import types
+
 import pytest
 
 import stock_data_fetcher as sdf
@@ -96,15 +99,16 @@ def test_fetch_realtime_a_akshare_has_valuation_no_enrich(monkeypatch):
     monkeypatch.setattr(sdf, "_fetch_realtime_qt", lambda symbol: {})  # tencent unavailable
     monkeypatch.setattr(sdf, "_ths_api_key", lambda: "")
     monkeypatch.setattr(sdf, "_check_source", lambda name: name == "akshare")
-    import akshare as ak
-    monkeypatch.setattr(ak, "stock_zh_a_spot_em", lambda: __import__("pandas").DataFrame([{
+    fake_ak = types.ModuleType("akshare")
+    fake_ak.stock_zh_a_spot_em = lambda: __import__("pandas").DataFrame([{
         "code": "600519", "name": "Moutai", "latest price": 1880.0,
         "change percent": 1.0, "P/E ratio - dynamic": 28.5, "P/B ratio": 5.2,
         "total market cap": 1e9, "circulating market cap": 8e8,
         "high": 1890.0, "low": 1870.0, "today open": 1875.0,
         "previous close": 1865.0, "volume ratio": 1.2,
         "volume": 1e6, "turnover": 1.8e9, "amplitude": 1.0,
-    }]))
+    }])
+    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
     monkeypatch.setattr(sdf, "_fetch_valuation_spot",
                         lambda m, c: (called.__setitem__("val", True), {})[1])
     rt = sdf._fetch_realtime_a("600519")
@@ -118,12 +122,14 @@ def test_fetch_realtime_a_efinance_enriches(monkeypatch):
     monkeypatch.setattr(sdf, "_fetch_realtime_qt", lambda symbol: {})  # tencent unavailable
     monkeypatch.setattr(sdf, "_ths_api_key", lambda: "")
     monkeypatch.setattr(sdf, "_check_source", lambda name: name == "efinance")
-    import efinance as ef
-    monkeypatch.setattr(ef.stock, "get_realtime_quotes", lambda codes:
-                        __import__("pandas").DataFrame([{
-                            "stock name": "Moutai", "latest price": 1880.0,
-                            "change percent": 1.0,
-                        }]))
+    fake_ef = types.ModuleType("efinance")
+    fake_ef.stock = types.SimpleNamespace(
+        get_realtime_quotes=lambda codes: __import__("pandas").DataFrame([{
+            "stock name": "Moutai", "latest price": 1880.0,
+            "change percent": 1.0,
+        }])
+    )
+    monkeypatch.setitem(sys.modules, "efinance", fake_ef)
     monkeypatch.setattr(sdf, "_fetch_valuation_spot",
                         lambda m, c: {"pe_ratio": 28.5, "pb_ratio": 5.2})
     rt = sdf._fetch_realtime_a("600519")

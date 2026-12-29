@@ -23,6 +23,8 @@ Usage
   python3 references/store.py --db reports/signals.db   # inspect the pipeline db
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os

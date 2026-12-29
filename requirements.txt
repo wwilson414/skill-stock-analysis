@@ -1,0 +1,14 @@
+# Core runtime & data dependencies
+numpy>=1.24.0
+pandas>=2.0.0
+akshare>=1.13.0
+yfinance>=0.2.48
+
+# Optional data-source enhancements
+# tushare>=1.4.0          # Requires TUSHARE_TOKEN
+# efinance>=0.5.5         # Free EastMoney source (optional)
+
+# Testing & linting (offline CI suite)
+pytest>=7.0.0
+flake8>=6.0.0
+
