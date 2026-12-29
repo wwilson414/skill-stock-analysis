@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -30,7 +30,6 @@ jobs:
 
       - name: Syntax check with flake8
         run: |
-          # 仅拦截会导致语法错误或未定义名称的严重问题
           flake8 references tests --count --select=E9,F63,F7,F82 --show-source --statistics
 
       - name: Run offline test suite
