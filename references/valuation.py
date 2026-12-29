@@ -495,7 +495,8 @@ def _val_akshare_baidu(ak, code: str, env: dict,
     errors = []
     series_map = {}
     queries = [("市盈率(TTM)", "近三年"), ("市净率", "近三年")]
-    if env["metrics"].get("pcf_ratio") is None:
+    pcf_blocked = "not comparable" in str(env["missing"].get("pcf_ratio") or "")
+    if env["metrics"].get("pcf_ratio") is None and not pcf_blocked:
         queries.append(("市现率", "近一年"))
 
     for indicator, period in queries:
@@ -525,7 +526,7 @@ def _val_akshare_baidu(ak, code: str, env: dict,
         filled |= _set_metric(env, "pb_ratio", last_pb, "akshare", period_type="spot")
         if last_date and not env.get("as_of"):
             env["as_of"] = last_date
-    if pcf_rows:
+    if pcf_rows and not pcf_blocked:
         filled |= _set_metric(env, "pcf_ratio", pcf_rows[-1][1],
                               "akshare", period_type="ttm")
 

@@ -384,6 +384,7 @@ def test_fetch_valuation_extra_yfinance_and_currency_guard(monkeypatch):
     fake_yf = types.ModuleType("yfinance")
     fake_yf.Ticker = lambda sym: FakeTicker()
     monkeypatch.setitem(sys.modules, "yfinance", fake_yf)
+    monkeypatch.setitem(val._EXTRA_FETCHERS, "akshare", lambda *a, **k: False)
 
     v = val.fetch_valuation("cn_hk", "00700", realtime={}, fetch_extra=True)
     assert v["metrics"]["pe_ttm"] == pytest.approx(16.5)
@@ -404,6 +405,7 @@ def test_yfinance_dividend_yield_already_percentage_not_multiplied_by_100(monkey
         fake_yf = types.ModuleType("yfinance")
         fake_yf.Ticker = lambda sym: FakeTicker()
         monkeypatch.setitem(sys.modules, "yfinance", fake_yf)
+        monkeypatch.setitem(val._EXTRA_FETCHERS, "akshare", lambda *a, **k: False)
         return val.fetch_valuation("cn_a", "002032", realtime={}, fetch_extra=True)
 
     v1 = _run_with({
